@@ -1,0 +1,45 @@
+{
+  "name": "examify",
+  "version": "0.1.0",
+  "private": true,
+  "engines": {
+    "node": ">=22.13.0"
+  },
+  "scripts": {
+    "dev": "next dev",
+    "build": "next build",
+    "start": "next start",
+    "typecheck": "next typegen && tsc --noEmit",
+    "test": "tsx --test tests/*.test.ts",
+    "agent:dev": "npm --prefix agent run dev",
+    "agent:build": "npm --prefix agent run build",
+    "check:voice": "node scripts/check-voice.mjs",
+    "check": "node scripts/check-http.mjs"
+  },
+  "dependencies": {
+    "@livekit/protocol": "1.55.0",
+    "@supabase/ssr": "0.12.7",
+    "@supabase/supabase-js": "2.119.2",
+    "livekit-client": "2.25.0",
+    "livekit-server-sdk": "2.20.1",
+    "next": "16.4.6",
+    "openai": "7.65.0",
+    "pdfkit": "0.21.0",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@electric-sql/pglite": "0.6.0",
+    "@types/node": "26.6.11",
+    "@types/pdfkit": "0.17.7",
+    "@types/react": "19.3.3",
+    "@types/react-dom": "19.3.0",
+    "esbuild": "0.28.2",
+    "playwright-core": "1.65.1",
+    "prettier": "3.10.1",
+    "supabase": "3.4.0",
+    "tsx": "4.23.15",
+    "typescript": "5.9.3"
+  }
+}
