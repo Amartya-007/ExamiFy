@@ -26,7 +26,7 @@ Fresh Next.js 16.4.6 and TypeScript project at `E:\ExamiFy`. The original projec
 | LiveKit worker build | **PASS** | `npm run agent:build` |
 | Production dependency audit | **PASS** | `npm audit --omit=dev`: zero vulnerabilities. |
 | HTTP smoke | **PASS** | `npm run check`: root, protected reads, cross-origin writes, worker credential, auth callback, and reset page. |
-| Local Auth/settings API integration | **PENDING: environment config** | A signup request returned the expected sanitized configuration error because the local `.env` has empty Supabase URL, publishable key, and service key values. No test account was created. Configure `.env.local` before running this check. |
+| Local Auth/settings API integration | **PASS** | With the local Docker Supabase values in ignored `.env`, created and deleted a temporary account and verified `/api/auth/me`, preferences update, and current-session lookup. No account was left behind. |
 | Voice adapter fixture | **PASS** | `npm run check:voice -- --load-only`: browser fixture loads and adapter bundles; no provider calls made. |
 | Local Supabase migrations | **PASS** | Docker-backed local stack applied all three migrations. `supabase migration list` showed all three present in local history. |
 | Local database advisors | **PASS with info findings** | `supabase db advisors --level warn` returned no warnings. Info-level run noted unused indexes on an empty local DB and RLS enabled without a policy on private `usage_windows`; that table is in the unexposed `private` schema and is explicitly revoked from client roles. |
@@ -40,7 +40,7 @@ Fresh Next.js 16.4.6 and TypeScript project at `E:\ExamiFy`. The original projec
 
 - The requirements document describes custom WebSocket endpoints. The implemented voice path uses LiveKit WebRTC rooms and short-lived LiveKit tokens instead; `/api/voice-setup/sessions` returns `sessionId`, `url`, `token`, and `transport: "livekit"`. The browser UI must connect through LiveKit.
 - Supabase Auth does not expose a supported per-device session-list API through the installed server client. `/api/settings/sessions` reports the current browser session and states this limitation rather than inventing other sessions.
-- No hosted Supabase project was linked or modified. These migration results apply to the local Docker-backed database only.
+- No hosted Supabase project was linked or modified. These migration results and `.env` keys apply to the local Docker-backed database only. OpenAI and LiveKit keys remain unconfigured because no credential source was connected.
 
 ## Setup status
 
