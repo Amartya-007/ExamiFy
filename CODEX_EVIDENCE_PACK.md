@@ -26,6 +26,7 @@ Fresh Next.js 16.4.6 and TypeScript project at `E:\ExamiFy`. The original projec
 | LiveKit worker build | **PASS** | `npm run agent:build` |
 | Production dependency audit | **PASS** | `npm audit --omit=dev`: zero vulnerabilities. |
 | HTTP smoke | **PASS** | `npm run check`: root, protected reads, cross-origin writes, worker credential, auth callback, and reset page. |
+| Local Auth/settings API integration | **PENDING: environment config** | A signup request returned the expected sanitized configuration error because the local `.env` has empty Supabase URL, publishable key, and service key values. No test account was created. Configure `.env.local` before running this check. |
 | Voice adapter fixture | **PASS** | `npm run check:voice -- --load-only`: browser fixture loads and adapter bundles; no provider calls made. |
 | Local Supabase migrations | **PASS** | Docker-backed local stack applied all three migrations. `supabase migration list` showed all three present in local history. |
 | Local database advisors | **PASS with info findings** | `supabase db advisors --level warn` returned no warnings. Info-level run noted unused indexes on an empty local DB and RLS enabled without a policy on private `usage_windows`; that table is in the unexposed `private` schema and is explicitly revoked from client roles. |
