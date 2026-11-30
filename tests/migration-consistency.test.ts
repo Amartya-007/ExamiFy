@@ -3,10 +3,7 @@ import { readFile } from "node:fs/promises";
 import test from "node:test";
 
 test("migration defines server dependencies and explicit RLS/function grants", async () => {
-  const sql = await readFile(
-    "supabase/migrations/20261126114350_examify_backend.sql",
-    "utf8",
-  );
+  const sql = await readFile("supabase/migrations/20261126114350_examify_backend.sql", "utf8");
   for (const name of [
     "worker_id",
     "last_activity_at",
@@ -27,10 +24,7 @@ test("migration defines server dependencies and explicit RLS/function grants", a
     "REVOKE ALL ON FUNCTION public.open_voice_job(UUID, UUID)",
     "GRANT EXECUTE ON FUNCTION public.open_voice_job(UUID, UUID)\nTO service_role",
   ])
-    assert.ok(
-      sql.includes(statement),
-      `Missing migration statement: ${statement}`,
-    );
+    assert.ok(sql.includes(statement), `Missing migration statement: ${statement}`);
   for (const statement of [
     "ALTER TABLE public.profiles\nENABLE ROW LEVEL SECURITY",
     "ALTER TABLE public.interviews\nENABLE ROW LEVEL SECURITY",
@@ -39,17 +33,11 @@ test("migration defines server dependencies and explicit RLS/function grants", a
     "ALTER TABLE private.usage_windows\nENABLE ROW LEVEL SECURITY",
     "REVOKE ALL ON FUNCTION public.open_voice_job(UUID, UUID)\nFROM PUBLIC, anon, authenticated",
   ])
-    assert.ok(
-      sql.includes(statement),
-      `Missing RLS or permission statement: ${statement}`,
-    );
+    assert.ok(sql.includes(statement), `Missing RLS or permission statement: ${statement}`);
 });
 
 test("settings and interview source are isolated in the follow-up migration", async () => {
-  const base = await readFile(
-    "supabase/migrations/20261126114350_examify_backend.sql",
-    "utf8",
-  );
+  const base = await readFile("supabase/migrations/20261126114350_examify_backend.sql", "utf8");
   const settings = await readFile(
     "supabase/migrations/20261126123826_preferences_and_settings.sql",
     "utf8",
@@ -57,14 +45,8 @@ test("settings and interview source are isolated in the follow-up migration", as
   assert.equal(base.includes("CREATE TABLE public.user_preferences"), false);
   assert.match(settings, /CREATE TABLE public\.user_preferences/);
   assert.match(settings, /ALTER TABLE public\.interviews\s+ADD COLUMN source/);
-  assert.match(
-    settings,
-    /CHECK \(source IN \('form', 'voice', 'quick_start', 'retake'\)\)/,
-  );
-  assert.match(
-    settings,
-    /ALTER TABLE public\.user_preferences ENABLE ROW LEVEL SECURITY/,
-  );
+  assert.match(settings, /CHECK \(source IN \('form', 'voice', 'quick_start', 'retake'\)\)/);
+  assert.match(settings, /ALTER TABLE public\.user_preferences ENABLE ROW LEVEL SECURITY/);
   assert.match(settings, /CREATE POLICY own_preferences/);
   const scratchpad = await readFile(
     "supabase/migrations/20261126124933_interview_scratchpad.sql",

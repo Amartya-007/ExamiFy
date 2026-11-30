@@ -25,9 +25,7 @@ export const createInterviewSchema = z
   .strict();
 
 // Builds the normalized interview specification sent to AI services.
-export function interviewSpec(
-  input: z.infer<typeof createInterviewSchema>,
-): InterviewSpec {
+export function interviewSpec(input: z.infer<typeof createInterviewSchema>): InterviewSpec {
   return {
     role: input.role,
     level: input.level,
@@ -41,6 +39,7 @@ export function interviewSpec(
 export const turnSchema = z.object({
   role: z.enum(["assistant", "user"]),
   content: z.string().max(32000),
+  offsetSeconds: z.number().int().min(0).max(1800).optional(),
 });
 
 export type Turn = z.infer<typeof turnSchema>;
@@ -84,7 +83,6 @@ export const questionSchema = z.object({
 });
 
 // Generate and validate interview questions.
-// Builds scored question data for an interview.
 export async function buildQuestions(
   spec: InterviewSpec,
   generate: (s: InterviewSpec) => Promise<unknown>,
@@ -104,12 +102,8 @@ export async function buildQuestions(
   return questions;
 }
 
-// Generate and validate an interview feedback report.
-// Builds a persisted report for a completed interview.
-export async function buildReport(
-  turns: Turn[],
-  generate: (turns: Turn[]) => Promise<unknown>,
-) {
+// Generate and validate the feedback report for a completed interview.
+export async function buildReport(turns: Turn[], generate: (turns: Turn[]) => Promise<unknown>) {
   // Skip evaluation when the candidate has not provided any responses.
   if (!turns.some((t) => t.role === "user" && t.content.trim())) {
     return null;

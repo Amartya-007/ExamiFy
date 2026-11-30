@@ -50,8 +50,6 @@ export function POST(req: Request, ctx: Context) {
     const row = await attempt(ctx);
     if (!row.ended_at && new URL(req.url).searchParams.get("recover") === "1")
       await recoverAttempt(row.id, row.owner_id, row.last_activity_at);
-    return row.mode === "practice"
-      ? grade(row.id)
-      : { interviewId: row.interview_id };
+    return row.mode === "practice" ? grade(row.id) : { interviewId: row.interview_id };
   });
 }

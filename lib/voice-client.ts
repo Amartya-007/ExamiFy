@@ -12,20 +12,17 @@ type Events = {
   audioBlocked?: () => void;
 };
 
-// Call from the Join button. The caller owns the supplied audio container.
-// Creates the client credentials for joining a voice session.
-export async function joinVoice(
-  input: Start,
-  audio: HTMLElement,
-  events: Events,
-  micId?: string,
-) {
+// Join a voice session. Call from the Join button; the caller owns the audio container.
+export async function joinVoice(input: Start, audio: HTMLElement, events: Events, micId?: string) {
   const response = await fetch("/api/voice", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(input),
   });
-  if (!response.ok) throw new Error("Unable to start a voice session.");
+  if (!response.ok) {
+    const body = await response.json().catch(() => null);
+    throw new Error(body?.error?.message ?? "Unable to start a voice session.");
+  }
   const { id, url, token } = (await response.json()) as {
     id: string;
     url: string;
@@ -49,7 +46,12 @@ export async function joinVoice(
   });
   room.on(RoomEvent.DataReceived, (bytes, participant, _, topic) => {
     if (participant?.kind !== ParticipantKind.AGENT) return;
-    const message = JSON.parse(new TextDecoder().decode(bytes));
+    let message;
+    try {
+      message = JSON.parse(new TextDecoder().decode(bytes));
+    } catch {
+      return; // a malformed packet must not break the room's other listeners
+    }
     if (topic === "examify.caption") events.caption(message as Turn);
     if (
       topic === "examify.progress" &&
@@ -87,12 +89,9 @@ export async function joinVoice(
       });
       if (!saved.ok) throw new Error("Unable to save scratchpad.");
     },
-    setMuted: (muted: boolean) =>
-      room.localParticipant.setMicrophoneEnabled(!muted),
-    selectMicrophone: (deviceId: string) =>
-      room.switchActiveDevice("audioinput", deviceId),
-    selectSpeaker: (deviceId: string) =>
-      room.switchActiveDevice("audiooutput", deviceId),
+    setMuted: (muted: boolean) => room.localParticipant.setMicrophoneEnabled(!muted),
+    selectMicrophone: (deviceId: string) => room.switchActiveDevice("audioinput", deviceId),
+    selectSpeaker: (deviceId: string) => room.switchActiveDevice("audiooutput", deviceId),
     enablePlayback: () => room.startAudio(),
     end: () => room.disconnect(true),
   };

@@ -1,16 +1,7 @@
 import { z } from "zod";
 import { privilegedDb } from "./db";
 
-// =====================================================================
-// Profile Validation Schema
-// =====================================================================
-
-/**
- * Validates profile update requests.
- *
- * All fields are optional to support partial profile updates.
- * The strict schema rejects unknown properties.
- */
+// Partial profile update. Unknown properties are rejected.
 export const profileSchema = z
   .object({
     name: z.string().trim().min(2).max(80).optional(),
@@ -25,34 +16,19 @@ export const profileSchema = z
   })
   .strict();
 
-// =====================================================================
-// Update User Profile
-// =====================================================================
-
-/**
- * Updates the specified user's profile in the database.
- *
- * Only fields provided in the input are updated.
- * Unspecified fields retain their existing values.
- *
- * @param id - Authenticated user's unique identifier.
- * @param input - Validated profile update data.
- * @returns The updated profile in frontend-compatible format.
- * @throws Database error if the update fails.
- */
-// Updates and returns the authenticated user's profile.
+// Update only the provided profile fields and return the profile.
+// Uses the privileged client, so the caller must have authenticated this user.
 export async function updateProfile(
   id: string,
   input: z.infer<typeof profileSchema>,
+  markOnboarded = false,
 ) {
-  // Build the update payload using only explicitly provided fields.
-  // Map frontend camelCase properties to database column names.
+  // camelCase input to database columns; undefined fields are left unchanged.
   const patch = {
+    ...(markOnboarded ? { onboarded: true } : {}),
     ...(input.name !== undefined ? { name: input.name } : {}),
 
-    ...(input.targetRole !== undefined
-      ? { target_role: input.targetRole }
-      : {}),
+    ...(input.targetRole !== undefined ? { target_role: input.targetRole } : {}),
 
     ...(input.level !== undefined ? { level: input.level } : {}),
 
@@ -61,9 +37,6 @@ export async function updateProfile(
     ...(input.avatarUrl !== undefined ? { photo_url: input.avatarUrl } : {}),
   };
 
-  // Update the profile associated with the specified user ID.
-  // The privileged database client bypasses RLS, so the caller
-  // must authenticate the user and verify their identity.
   const { data, error } = await privilegedDb()
     .from("profiles")
     .update(patch)

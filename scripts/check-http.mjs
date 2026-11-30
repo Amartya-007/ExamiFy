@@ -12,14 +12,7 @@ await new Promise((resolve) => probe.close(resolve));
 const origin = "http://127.0.0.1:" + port;
 const server = spawn(
   process.execPath,
-  [
-    "node_modules/next/dist/bin/next",
-    "start",
-    "-H",
-    "127.0.0.1",
-    "-p",
-    String(port),
-  ],
+  ["node_modules/next/dist/bin/next", "start", "-H", "127.0.0.1", "-p", String(port)],
   {
     env: {
       ...process.env,
@@ -35,8 +28,7 @@ const server = spawn(
 try {
   let ready = false;
   for (let i = 0; i < 80; i++) {
-    if (server.exitCode !== null)
-      throw new Error("Server exited during startup");
+    if (server.exitCode !== null) throw new Error("Server exited during startup");
     try {
       if ((await fetch(origin)).ok) {
         ready = true;
@@ -68,19 +60,21 @@ try {
   );
   assert.equal((await fetch(origin + "/auth/callback")).status, 400);
   assert.equal((await fetch(origin + "/auth/reset")).status, 200);
+  for (const path of ["/sign-in", "/sign-up", "/forgot-password"]) {
+    assert.equal((await fetch(origin + path)).status, 200, path);
+  }
+  const dashboard = await fetch(origin + "/dashboard", { redirect: "manual" });
+  assert.equal(dashboard.status, 307);
+  assert.equal(dashboard.headers.get("location"), "/sign-in");
   console.log(
     "HTTP smoke passed: root, private reads, cross-origin write, agent credential, callback and reset page.",
   );
   if (process.argv.includes("--browser")) {
-    const fixture = spawn(
-      process.execPath,
-      ["scripts/check-voice.mjs", "--load-only"],
-      {
-        env: { ...process.env, APP_URL: origin },
-        stdio: "inherit",
-        windowsHide: true,
-      },
-    );
+    const fixture = spawn(process.execPath, ["scripts/check-voice.mjs", "--load-only"], {
+      env: { ...process.env, APP_URL: origin },
+      stdio: "inherit",
+      windowsHide: true,
+    });
     const [code] = await once(fixture, "close");
     assert.equal(code, 0);
   }

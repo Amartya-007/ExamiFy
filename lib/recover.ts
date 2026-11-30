@@ -3,18 +3,11 @@ import { required } from "./env";
 import { privilegedDb } from "./db";
 import { HttpError } from "./http";
 
-// A worker may die after a durable checkpoint. Never seal a room with participants.
-// Recovers state for an incomplete interview attempt.
-export async function recoverAttempt(
-  id: string,
-  owner: string,
-  lastActivity: string,
-) {
+// Recover an attempt whose voice worker stopped. A worker may die after a
+// durable checkpoint, so a room that still has participants is never sealed.
+export async function recoverAttempt(id: string, owner: string, lastActivity: string) {
   if (Date.now() - Date.parse(lastActivity) < 90000)
-    throw new HttpError(
-      409,
-      "The worker is finalizing. Check again in 90 seconds.",
-    );
+    throw new HttpError(409, "The worker is finalizing. Check again in 90 seconds.");
   const url = new URL(required("LIVEKIT_URL"));
   url.protocol = url.protocol === "ws:" ? "http:" : "https:";
   const rooms = new RoomServiceClient(
@@ -23,8 +16,7 @@ export async function recoverAttempt(
     required("LIVEKIT_API_SECRET"),
   );
   const [room] = await rooms.listRooms(["examify-" + id]);
-  if (room && room.numParticipants > 0)
-    throw new HttpError(409, "The voice room is still active.");
+  if (room && room.numParticipants > 0) throw new HttpError(409, "The voice room is still active.");
   const { data, error } = await privilegedDb()
     .from("attempts")
     .update({ ended_at: new Date().toISOString() })

@@ -40,16 +40,13 @@ export function GET(req: Request, ctx: { params: Promise<{ id: string }> }) {
     }
 
     // Normalize the feedback relationship.
-    const feedback = Array.isArray(attempt?.feedback)
-      ? attempt.feedback[0]
-      : attempt?.feedback;
+    const feedback = Array.isArray(attempt?.feedback) ? attempt.feedback[0] : attempt?.feedback;
 
     // Ensure completed feedback is available.
     if (!attempt || !feedback?.report) {
       throw new HttpError(404, "Completed feedback not found.");
     }
 
-    // Return feedback in the frontend response format.
     return reportView(attempt, interview, feedback.report);
   });
 }

@@ -1,8 +1,7 @@
 import { z } from "zod";
 import { authenticated, endpoint } from "@/lib/http";
 
-// Search interviews belonging to the authenticated user.
-// Searches available interview content.
+// Search the signed-in user's interviews.
 export function GET(req: Request) {
   return endpoint(req, async () => {
     const { db, user } = await authenticated();
@@ -31,7 +30,6 @@ export function GET(req: Request) {
       throw error;
     }
 
-    // Extract matching interview IDs.
     const ids = (data || []).map((x) => x.id);
 
     // Retrieve practice attempts and their associated feedback.
@@ -43,19 +41,15 @@ export function GET(req: Request) {
           .eq("owner_id", user.id)
           .eq("mode", "practice")
           .order("created_at", { ascending: false })
-      : { data: [] as any[] };
+      : { data: [], error: null };
     if (attemptsError) throw attemptsError;
 
     // Map search results to the frontend response format.
     return {
       interviews: (data || []).map((i) => {
         const attempt = attempts?.find((a) => a.interview_id === i.id);
-        const feedback = Array.isArray(attempt?.feedback)
-          ? attempt.feedback[0]
-          : attempt?.feedback;
-        const score =
-          (feedback?.report as { totalScore?: number } | undefined)
-            ?.totalScore ?? null;
+        const feedback = Array.isArray(attempt?.feedback) ? attempt.feedback[0] : attempt?.feedback;
+        const score = (feedback?.report as { totalScore?: number } | undefined)?.totalScore ?? null;
         return {
           id: i.id,
           title: i.role,

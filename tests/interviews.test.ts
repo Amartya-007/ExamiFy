@@ -45,26 +45,19 @@ test("builder contract maps the UI payload to the shared generator spec", () => 
 });
 test("exactly five distinct, nonempty questions are accepted", async () => {
   const questions = Array.from({ length: 5 }, (_, i) => "Question " + i);
-  assert.deepEqual(
-    await buildQuestions(spec, async () => ({ questions })),
-    questions,
-  );
+  assert.deepEqual(await buildQuestions(spec, async () => ({ questions })), questions);
   for (const bad of [
     questions.slice(1),
     [...questions, "Extra"],
     questions.map(() => "Same"),
     [...questions.slice(1), " "],
   ]) {
-    await assert.rejects(
-      buildQuestions(spec, async () => ({ questions: bad })),
-    );
+    await assert.rejects(buildQuestions(spec, async () => ({ questions: bad })));
   }
 });
 test("question count must be between three and ten", async () => {
   for (const amount of [2, 11])
-    await assert.rejects(
-      buildQuestions({ ...spec, amount }, async () => assert.fail()),
-    );
+    await assert.rejects(buildQuestions({ ...spec, amount }, async () => assert.fail()));
 });
 test("an empty call or interviewer-only call never invokes grading", async () => {
   for (const turns of [
@@ -77,10 +70,7 @@ test("an empty call or interviewer-only call never invokes grading", async () =>
 });
 test("grade preserves all five rubric names with bounded scores", async () => {
   const rubric = Object.fromEntries(
-    categories.map((name) => [
-      name,
-      { score: 80, comment: "Specific feedback" },
-    ]),
+    categories.map((name) => [name, { score: 80, comment: "Specific feedback" }]),
   );
   const output = {
     rubric,
@@ -95,7 +85,5 @@ test("grade preserves all five rubric names with bounded scores", async () => {
     report?.categoryScores.map((c) => c.name),
     [...categories],
   );
-  await assert.rejects(
-    buildReport(turns, async () => ({ ...output, totalScore: 101 })),
-  );
+  await assert.rejects(buildReport(turns, async () => ({ ...output, totalScore: 101 })));
 });

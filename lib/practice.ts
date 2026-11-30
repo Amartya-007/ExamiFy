@@ -1,92 +1,75 @@
 import { privilegedDb } from "./db";
 import { generateQuestions, scoreTranscript } from "./ai";
+import { releaseCredit, reserveCredit } from "./credits";
 import { HttpError } from "./http";
 import type { InterviewSpec, Turn } from "./interviews";
 
-// Reserve AI usage against the hourly rate limit.
-// Reserves usage capacity before starting a practice session.
-export async function reserveUse(
-  owner: string,
-  operation: "questions" | "voice" | "grading",
-) {
-  const { data, error } = await privilegedDb().rpc("reserve_ai_use", {
-    p_owner: owner,
-    p_operation: operation,
-  });
+type Setup = { attemptId: string; workerId: string };
 
-  if (error) {
-    throw error;
-  }
-
-  if (!data) {
-    throw new HttpError(
-      429,
-      "Hourly usage limit reached. Try again next hour.",
-    );
-  }
-}
-
-// Generate and save an interview set.
-// Persists a practice interview and its initial state.
 export async function saveInterview(
   owner: string,
   spec: InterviewSpec,
-  setupId?: string,
+  setup?: Setup,
   source: "form" | "voice" | "quick_start" | "retake" = "form",
 ) {
   const db = privilegedDb();
+  const id = setup?.attemptId ?? crypto.randomUUID();
 
-  // Reuse the existing interview when a setup session is retried.
-  if (setupId) {
-    const { data, error } = await db
-      .from("interviews")
-      .select("id")
-      .eq("id", setupId)
-      .eq("owner_id", owner)
-      .maybeSingle();
-
-    if (error) {
-      throw error;
-    }
-
-    if (data) {
-      return data;
-    }
+  async function finalizeSetup(
+    lease: Setup,
+    credit: string | null,
+    interview: Record<string, unknown> | null,
+  ) {
+    const { data, error } = await db.rpc("save_credited_voice_setup", {
+      p_attempt: lease.attemptId,
+      p_worker: lease.workerId,
+      p_credit: credit,
+      p_interview: interview,
+    });
+    if (error) throw error;
+    if (data === "stale") throw new HttpError(409, "Voice setup session changed.");
+    return data;
   }
 
-  // Reserve usage and generate interview questions.
-  await reserveUse(owner, "questions");
+  if (setup && (await finalizeSetup(setup, null, null)) === "existing") return { id };
 
-  const questions = await generateQuestions(spec);
-  const id = setupId ?? crypto.randomUUID();
-
-  // Exclude the question count from database fields.
-  const { amount: _, ...fields } = spec;
-
-  // Save the interview without overwriting an existing record.
-  const { error } = await db.from("interviews").upsert(
-    {
+  const credit = crypto.randomUUID();
+  await reserveCredit(owner, credit, "questions");
+  try {
+    const questions = await generateQuestions(spec);
+    const { role, level, type, techstack } = spec;
+    const interview = {
       id,
       owner_id: owner,
-      ...fields,
+      role,
+      level,
+      type,
+      techstack,
       questions,
       source,
-    },
-    {
-      onConflict: "id",
-      ignoreDuplicates: true,
-    },
-  );
+    };
 
-  if (error) {
+    if (setup) {
+      const result = await finalizeSetup(setup, credit, interview);
+      if (result === "existing") await releaseCredit(credit);
+      else if (result !== "saved") throw Error("Unexpected voice setup status.");
+    } else {
+      const { data: saved, error } = await db.rpc("save_credited_interview", {
+        p_credit: credit,
+        p_interview: interview,
+      });
+      if (error) throw error;
+      if (!saved) throw Error("Interview ID already exists.");
+    }
+  } catch (error) {
+    await releaseCredit(credit);
     throw error;
   }
 
   return { id };
 }
 
-// Generate feedback for a completed practice attempt.
-// Grades a completed practice interview.
+// Grade a completed practice attempt and save its feedback.
 export async function grade(id: string) {
   const db = privilegedDb();
 
@@ -137,19 +120,17 @@ export async function grade(id: string) {
       throw error;
     }
 
-    return report
-      ? { status: "ready", report: report.report }
-      : { status: "processing" };
+    return report ? { status: "ready", report: report.report } : { status: "processing" };
   }
 
   try {
     // Reserve usage and generate AI feedback.
-    await reserveUse(a.owner_id, "grading");
+    await reserveCredit(a.owner_id, token, "grading");
 
     const report = await scoreTranscript(turns, a.questions);
 
     // Save the feedback and release the grading lease.
-    const { data: saved, error } = await db.rpc("finish_grading", {
+    const { data: saved, error } = await db.rpc("finish_credited_grading", {
       p_attempt: id,
       p_token: token,
       p_report: report,
@@ -159,8 +140,10 @@ export async function grade(id: string) {
       throw error;
     }
 
+    if (!saved) await releaseCredit(token);
     return saved ? { status: "ready", report } : { status: "processing" };
   } catch (error) {
+    await releaseCredit(token);
     // Release the grading lease if processing fails.
     await db.rpc("finish_grading", {
       p_attempt: id,

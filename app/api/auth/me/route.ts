@@ -3,15 +3,10 @@ import { authenticated, endpoint } from "@/lib/http";
 export function GET(req: Request) {
   return endpoint(req, async () => {
     const { db, user } = await authenticated();
-    const [{ data: p, error }, { data: pref, error: prefError }] =
-      await Promise.all([
-        db.from("profiles").select("*").eq("id", user.id).single(),
-        db
-          .from("user_preferences")
-          .select("*")
-          .eq("user_id", user.id)
-          .maybeSingle(),
-      ]);
+    const [{ data: p, error }, { data: pref, error: prefError }] = await Promise.all([
+      db.from("profiles").select("*").eq("id", user.id).single(),
+      db.from("user_preferences").select("*").eq("user_id", user.id).maybeSingle(),
+    ]);
     if (error) throw error;
     if (prefError) throw prefError;
     return {

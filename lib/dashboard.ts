@@ -5,10 +5,7 @@ type Report = {
   categoryScores: { name: string; score: number }[];
 };
 
-export function calculateDayStreak(
-  practiceDays: Set<string>,
-  now = new Date(),
-) {
+export function calculateDayStreak(practiceDays: Set<string>, now = new Date()) {
   const cursor = new Date(now);
   if (!practiceDays.has(cursor.toISOString().slice(0, 10)))
     cursor.setUTCDate(cursor.getUTCDate() - 1);
@@ -28,26 +25,31 @@ function reportFrom(feedback: unknown): Report | null {
 }
 
 // Builds dashboard presentation data for a profile owner.
-export async function dashboard(owner: string, profile: Record<string, any>) {
+type DashboardProfile = {
+  name: string | null;
+  target_role: string | null;
+  level: string | null;
+  techstack: string[] | null;
+};
+
+export async function dashboard(owner: string, profile: DashboardProfile) {
   const db = privilegedDb();
-  const [
-    { data: sets, error: setsError },
-    { data: attempts, error: attemptsError },
-  ] = await Promise.all([
-    db
-      .from("interviews")
-      .select("id,role,level,type,techstack,questions,created_at")
-      .eq("owner_id", owner)
-      .order("created_at", { ascending: false })
-      .limit(100),
-    db
-      .from("attempts")
-      .select("id,interview_id,created_at,ended_at,feedback(report)")
-      .eq("owner_id", owner)
-      .eq("mode", "practice")
-      .order("created_at", { ascending: false })
-      .limit(500),
-  ]);
+  const [{ data: sets, error: setsError }, { data: attempts, error: attemptsError }] =
+    await Promise.all([
+      db
+        .from("interviews")
+        .select("id,role,level,type,techstack,questions,created_at")
+        .eq("owner_id", owner)
+        .order("created_at", { ascending: false })
+        .limit(100),
+      db
+        .from("attempts")
+        .select("id,interview_id,created_at,ended_at,feedback(report)")
+        .eq("owner_id", owner)
+        .eq("mode", "practice")
+        .order("created_at", { ascending: false })
+        .limit(500),
+    ]);
   if (setsError) throw setsError;
   if (attemptsError) throw attemptsError;
 
@@ -70,23 +72,17 @@ export async function dashboard(owner: string, profile: Record<string, any>) {
     return {
       key,
       label,
-      score: values.length
-        ? Math.round(values.reduce((a, b) => a + b, 0) / values.length)
-        : 0,
+      score: values.length ? Math.round(values.reduce((a, b) => a + b, 0) / values.length) : 0,
     };
   });
   const weakest = [...skills].sort((a, b) => a.score - b.score)[0];
-  const practiceDays = new Set(
-    completed.map(({ ended_at }) => ended_at.slice(0, 10)),
-  );
+  const practiceDays = new Set(completed.map(({ ended_at }) => ended_at.slice(0, 10)));
   const dayStreak = calculateDayStreak(practiceDays);
   const newestAttempt = new Map<string, (typeof attempts)[number]>();
   for (const attempt of attempts ?? [])
     if (attempt.interview_id && !newestAttempt.has(attempt.interview_id))
       newestAttempt.set(attempt.interview_id, attempt);
-  const completedIds = new Set(
-    completed.map(({ interview_id }) => interview_id),
-  );
+  const completedIds = new Set(completed.map(({ interview_id }) => interview_id));
   const pending = (sets ?? []).find((set) => !completedIds.has(set.id));
   const community = await db
     .from("interviews")

@@ -1,0 +1,107 @@
+title = "ExamiFy secret rules"
+
+[extend]
+useDefault = true
+
+[[rules]]
+id = "gemini-service-key"
+description = "Google AI Studio service key"
+regex = '''\bAQ\.[A-Za-z0-9_-]{40,}'''
+keywords = ["AQ."]
+
+# Use \x3a for literal colons in the examples so the config does not reproduce a detected assignment.
+[[allowlists]]
+description = "Password autocomplete and visibility labels"
+targetRules = ["generic-password"]
+condition = "AND"
+regexTarget = "line"
+paths = [
+    '''(?:^|[\\/])components[\\/]AuthForm\.tsx$''',
+]
+regexes = [
+    '''^\s*autoComplete=\{isSignIn \? "current-password" \x3a "new-password"\}\s*$''',
+    '''^\s*aria-label=\{show \? "Hide password" \x3a "Show password"\}\s*$''',
+]
+
+[[allowlists]]
+description = "Account access test fixture"
+targetRules = ["generic-password"]
+condition = "AND"
+regexTarget = "line"
+paths = [
+    '''(?:^|[\\/])tests[\\/]account-access\.test\.ts$''',
+]
+regexes = [
+    '''^\s*auth\.POST\(request\("POST", "/api/auth/signin", \{ email, password\x3a "fixture-password" \}\), \{\s*$''',
+]
+
+[[allowlists]]
+description = "Invalid current password test input"
+targetRules = ["generic-password"]
+condition = "AND"
+regexTarget = "line"
+paths = [
+    '''(?:^|[\\/])scripts[\\/]check-auth\.mjs$''',
+    '''(?:^|[\\/])scripts[\\/]check-hosted\.mjs$''',
+]
+regexes = [
+    '''^\s*currentPassword\x3a "incorrect",\s*$''',
+]
+
+[[allowlists]]
+description = "Hashed password variable in backend example"
+targetRules = ["generic-password"]
+condition = "AND"
+regexTarget = "line"
+paths = [
+    '''(?:^|[\\/])\.agents[\\/]skills[\\/]nodejs-backend-patterns[\\/]references[\\/]details\.md$''',
+]
+regexes = [
+    '''^\s*password\x3a hashedPassword,\s*$''',
+]
+
+[[allowlists]]
+description = "Sample authentication requests"
+targetRules = ["generic-password"]
+condition = "AND"
+regexTarget = "line"
+paths = [
+    '''(?:^|[\\/])docs[\\/]examify_backend_spec_prompt\.md$''',
+]
+regexes = [
+    '''^\s*"password"\x3a "securePassword123"\s*$''',
+    '''^\s*- \*\*Request\x3a\*\* `\{ "email"\x3a "aarav@example\.com", "password"\x3a "securePassword123" \}`\s*$''',
+]
+
+[[allowlists]]
+description = "Password screen state and button labels"
+targetRules = ["generic-password"]
+condition = "AND"
+regexTarget = "line"
+paths = ['''(?:^|[\\/])app[\\/]auth[\\/](?:accept-invite|reset)[\\/]page\.tsx$''']
+regexes = [
+    '''^\s*setState\(type === "invite" \|\| type === "recovery" \? "password" \x3a "confirmed"\);\s*$''',
+    '''^\s*\{pending \? "Saving password" \x3a "(?:Set password and continue|Save password)"\}\s*$''',
+]
+
+[[allowlists]]
+description = "Mock admin API inputs for rejected password operations"
+targetRules = ["generic-password"]
+condition = "AND"
+regexTarget = "line"
+paths = ['''(?:^|[\\/])tests[\\/]admin-users\.test\.ts$''']
+regexes = [
+    '''^\s*const initialPassword \x3d "TempPass(?:123|456)!";\s*$''',
+    '''^\s*password\x3a "(?:TempPass123!|TempPass456!|lettersOnly)",\s*$''',
+]
+
+[[allowlists]]
+description = "Mock signup requests in account access tests"
+targetRules = ["generic-password"]
+condition = "AND"
+regexTarget = "line"
+paths = ['''(?:^|[\\/])tests[\\/]account-access\.test\.ts$''']
+regexes = [
+    '''^\s*password\x3a "fixture123",\s*$''',
+    '''^\s*request\("POST", "/api/auth/signup", \{ name\x3a "Candidate", email, password\x3a "fixture123" \}\),\s*$''',
+]

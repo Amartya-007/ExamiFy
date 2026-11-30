@@ -18,23 +18,23 @@ Fresh Next.js 16.4.6 and TypeScript project at `E:\ExamiFy`. The original projec
 
 ## Verification
 
-| Check | Result | Evidence |
-|---|---|---|
-| Web TypeScript | **PASS** | `npm run typecheck` |
-| Unit and PGlite checks | **PASS** | `npm test`: 15 tests cover migration isolation, RLS, worker fencing, retries, five-question validation, empty-call scoring, UI payload mapping, and streak calculation. |
-| Production web build | **PASS** | `npm run build` |
-| LiveKit worker build | **PASS** | `npm run agent:build` |
-| Production dependency audit | **PASS** | `npm audit --omit=dev`: zero vulnerabilities. |
-| HTTP smoke | **PASS** | `npm run check`: root, protected reads, cross-origin writes, worker credential, auth callback, and reset page. |
-| Local Auth/settings API integration | **PASS** | With the local Docker Supabase values in ignored `.env`, created and deleted a temporary account and verified `/api/auth/me`, preferences update, and current-session lookup. No account was left behind. |
-| Voice adapter fixture | **PASS** | `npm run check:voice -- --load-only`: browser fixture loads and adapter bundles; no provider calls made. |
-| Local Supabase migrations | **PASS** | Docker-backed local stack applied all three migrations. `supabase migration list` showed all three present in local history. |
-| Local database advisors | **PASS with info findings** | `supabase db advisors --level warn` returned no warnings. Info-level run noted unused indexes on an empty local DB and RLS enabled without a policy on private `usage_windows`; that table is in the unexposed `private` schema and is explicitly revoked from client roles. |
-| Real OpenAI/LiveKit voice session | **PENDING** | Requires configured provider credentials, a confirmed test account, and microphone permission. |
-| Two-user live report privacy check | **PENDING** | PGlite policy tests pass; no two-account live Auth session was provisioned. |
-| UI integration and desktop/mobile light/dark comparison | **PENDING** | Waiting for the selected design commit from PR #2. |
-| Managed Codex Security scan | **PENDING** | The Codex Security tool was not exposed in this session. The local security-best-practices skill was used for review. |
-| Context7 package-doc lookup | **PENDING** | Context7 tools were not exposed in this session. Package versions are pinned in the lockfiles; the installed Next.js route-handler guide was read locally. |
+| Check                                                   | Result                      | Evidence                                                                                                                                                                                                                                                                     |
+| ------------------------------------------------------- | --------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Web TypeScript                                          | **PASS**                    | `npm run typecheck`                                                                                                                                                                                                                                                          |
+| Unit and PGlite checks                                  | **PASS**                    | `npm test`: 15 tests cover migration isolation, RLS, worker fencing, retries, five-question validation, empty-call scoring, UI payload mapping, and streak calculation.                                                                                                      |
+| Production web build                                    | **PASS**                    | `npm run build`                                                                                                                                                                                                                                                              |
+| LiveKit worker build                                    | **PASS**                    | `npm run agent:build`                                                                                                                                                                                                                                                        |
+| Production dependency audit                             | **PASS**                    | `npm audit --omit=dev`: zero vulnerabilities.                                                                                                                                                                                                                                |
+| HTTP smoke                                              | **PASS**                    | `npm run check`: root, protected reads, cross-origin writes, worker credential, auth callback, and reset page.                                                                                                                                                               |
+| Local Auth/settings API integration                     | **PASS**                    | With the local Docker Supabase values in ignored `.env`, created and deleted a temporary account and verified `/api/auth/me`, preferences update, and current-session lookup. No account was left behind.                                                                    |
+| Voice adapter fixture                                   | **PASS**                    | `npm run check:voice -- --load-only`: browser fixture loads and adapter bundles; no provider calls made.                                                                                                                                                                     |
+| Local Supabase migrations                               | **PASS**                    | Docker-backed local stack applied all three migrations. `supabase migration list` showed all three present in local history.                                                                                                                                                 |
+| Local database advisors                                 | **PASS with info findings** | `supabase db advisors --level warn` returned no warnings. Info-level run noted unused indexes on an empty local DB and RLS enabled without a policy on private `usage_windows`; that table is in the unexposed `private` schema and is explicitly revoked from client roles. |
+| Real OpenAI/LiveKit voice session                       | **PENDING**                 | Requires configured provider credentials, a confirmed test account, and microphone permission.                                                                                                                                                                               |
+| Two-user live report privacy check                      | **PENDING**                 | PGlite policy tests pass; no two-account live Auth session was provisioned.                                                                                                                                                                                                  |
+| UI integration and desktop/mobile light/dark comparison | **PENDING**                 | Waiting for the selected design commit from PR #2.                                                                                                                                                                                                                           |
+| Managed Codex Security scan                             | **PENDING**                 | The Codex Security tool was not exposed in this session. The local security-best-practices skill was used for review.                                                                                                                                                        |
+| Context7 package-doc lookup                             | **PENDING**                 | Context7 tools were not exposed in this session. Package versions are pinned in the lockfiles; the installed Next.js route-handler guide was read locally.                                                                                                                   |
 
 ## Transport and account-session notes
 
@@ -45,3 +45,45 @@ Fresh Next.js 16.4.6 and TypeScript project at `E:\ExamiFy`. The original projec
 ## Setup status
 
 Environment templates contain placeholders. Do not put keys in this file. No private interview transcript or provider secret is included. The current root page remains a backend placeholder until the UI is ready.
+
+## Final billing deployment-preparation addendum — 2026-11-28
+
+This dated status supersedes earlier point-in-time statements above about hosted Supabase, UI readiness, and environment setup. Earlier entries are retained as historical notes.
+
+### Local billing implementation and validation
+
+- Billing Phases 1–4 are present in this local workspace: immutable receipt snapshots, separate Razorpay invoice metadata, receipt/PDF rendering, settlement and refund handling, admin reporting, reconciliation, and retention behavior.
+- `npm test -- --test-reporter=tap`: **55 passed, 0 failed**. This suite uses PGlite and mocked Razorpay/PostgREST; it is not an end-to-end payment run.
+- The Phase 4 validation record also reports passing TypeScript, ESLint, formatting, production build, dependency audit, HTTP smoke, baseline schema consistency, and hosted read-only schema comparison. Those checks were not rerun during this addendum.
+- Read-only hosted comparison: target is the healthy ExamiFy production project; 10 migrations are applied and these three remain pending, in order:
+  1. `20261129100000_billing_receipt_snapshots.sql`
+  2. `20261129110000_billing_receipt_retention.sql`
+  3. `20261129120000_billing_admin_management.sql`
+- Hosted migration history matches local files, and the current hosted schema matches the applied migration files.
+- Aggregate preflight checks found no duplicate or missing successful-payment receipt numbers, orphaned payment/refund references, or captured records missing their expected order/subscription reference. The new receipt snapshot and separate invoice URL columns are not yet present in production. No existing Razorpay invoice ID or legacy invoice URL was stored to backfill.
+- No production migration, live charge, live subscription, or live refund was performed. A suitable hosted backup was not visible through the available read-only tools and still needs owner confirmation in Supabase Dashboard > Database > Backups.
+
+### Razorpay test-mode status
+
+- The local Razorpay key IDs are test-mode keys; no credential values are recorded here.
+- A read-only Test Mode plans request returned HTTP 200 with zero plans.
+- The local environment is missing `RAZORPAY_WEBHOOK_SECRET`, `RAZORPAY_PLAN_PRO_MONTH`, `RAZORPAY_PLAN_PRO_YEAR`, and `CRON_SECRET`. `APP_URL` points to localhost; no verified production/preview URL is configured locally.
+- Therefore, no real checkout, signed provider webhook, subscription purchase/renewal/cancellation, provider refund, or provider-backed reconciliation was verified. Automated tests cover mocked settlement, duplicate webhooks, refunds, receipts, authorization, and reporting.
+
+### Repository and evidence provenance
+
+- The public `main` branch does not contain this local billing implementation, its migrations/tests, `AGENTS.md`, `.env.example`, this evidence pack, or the billing deployment guide.
+- The local checkout has no Git remote configured and contains a broad set of uncommitted and untracked changes. It has not been published.
+- A targeted local source scan found no high-confidence credential literals; the ignored `.env` file was excluded and its values were not printed. Two untracked audio fixtures named for speakers remain in `docs/`; confirm their provenance and consent or exclude them before publishing. This is not a full secret scan of the public repository's entire history.
+- Model provenance: this addendum was prepared with GPT-6. The repository does not record model/agent attribution for earlier phases, so no earlier model usage is claimed.
+
+## Security remediation and release evidence
+
+The security remediation covers payment classification, subscription-aware account deletion, transactional credit adjustments, stale plan protection, suspended-session authorization, webhook limits, browser headers, CSV exports, dependency install policy and privacy disclosures.
+
+- [Implementation report](docs/security-remediation/implementation-report.md) and [task tracker](docs/security-remediation/task-tracker.md).
+- [Test evidence](docs/security-remediation/test-results.md), including local builds, isolated database catalog comparison and multi-connection PostgreSQL checks.
+- [Native agent execution log](docs/security-remediation/agent-execution-log.md), including review status and integration decisions.
+- [Owner actions](docs/security-remediation/manual-actions.md) and [deployment checklist](docs/security-remediation/deployment-checklist.md).
+
+The review used the security-and-hardening, parallel-agents and ponytail skills, the installed Next.js guides, Betterleaks, npm, PGlite and a loopback PostgreSQL fixture. All production changes still require owner approval. This evidence records local implementation, testing and deployment preparation.

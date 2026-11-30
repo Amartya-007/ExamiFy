@@ -1,23 +1,27 @@
+import { privilegedDb } from "@/lib/db";
 import { authenticated, endpoint, HttpError } from "@/lib/http";
-// Lists active sessions for the authenticated user.
+
+type Session = { id: string; device: string; last_active_at: string };
+
 export function GET(req: Request) {
   return endpoint(req, async () => {
     const { db, user } = await authenticated();
-    const { data, error } = await db.auth.getClaims();
-    const sessionId = data?.claims.session_id;
-    if (error || typeof sessionId !== "string")
+    const { data: claims, error: claimsError } = await db.auth.getClaims();
+    const sessionId = claims?.claims.session_id;
+    if (claimsError || typeof sessionId !== "string")
       throw new HttpError(401, "Sign in to continue.");
+
+    const { data, error } = await privilegedDb().rpc("examify_sessions", {
+      p_owner: user.id,
+    });
+    if (error) throw error;
     return {
-      sessions: [
-        {
-          id: sessionId,
-          device:
-            req.headers.get("user-agent")?.slice(0, 160) ?? "This browser",
-          lastActiveAt: new Date().toISOString(),
-          current: true,
-        },
-      ],
-      note: "Supabase Auth does not expose a supported per-device session list through this server client. This lists the current session only.",
+      sessions: (data as Session[]).map((session) => ({
+        id: session.id,
+        device: session.device,
+        lastActiveAt: session.last_active_at,
+        current: session.id === sessionId,
+      })),
     };
   });
 }

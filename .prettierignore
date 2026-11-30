@@ -1,0 +1,20 @@
+# Generated output and dependencies
+.next/
+node_modules/
+agent/dist/
+agent/node_modules/
+package-lock.json
+agent/package-lock.json
+next-env.d.ts
+supabase/.temp/
+supabase/.branches/
+
+# Agent tooling and vendored skills, not application code
+.agents/
+.claude/
+.codex/
+.junie/
+.kiro/
+.qodo/
+skills/
+skills-lock.json

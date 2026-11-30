@@ -42,9 +42,7 @@ export function GET(req: Request, ctx: { params: Promise<{ id: string }> }) {
     }
 
     // Normalize the feedback relationship.
-    const feedback = Array.isArray(attempt?.feedback)
-      ? attempt.feedback[0]
-      : attempt?.feedback;
+    const feedback = Array.isArray(attempt?.feedback) ? attempt.feedback[0] : attempt?.feedback;
 
     if (!attempt || !feedback?.report) {
       throw new HttpError(404, "Feedback not found.");
@@ -75,9 +73,7 @@ export function GET(req: Request, ctx: { params: Promise<{ id: string }> }) {
     // Recommended area of improvement.
     doc
       .moveDown()
-      .text(
-        `Work on next: ${report.workOnNext.skill} (${report.workOnNext.score})`,
-      )
+      .text(`Work on next: ${report.workOnNext.skill} (${report.workOnNext.score})`)
       .text(report.workOnNext.advice);
 
     // Individual skill scores and summaries.
@@ -88,12 +84,7 @@ export function GET(req: Request, ctx: { params: Promise<{ id: string }> }) {
     }
 
     // Final assessment and conversation transcript.
-    doc
-      .moveDown()
-      .text("Assessment")
-      .text(report.finalAssessment)
-      .moveDown()
-      .text("Transcript");
+    doc.moveDown().text("Assessment").text(report.finalAssessment).moveDown().text("Transcript");
 
     for (const turn of report.transcript) {
       doc.text(`${turn.speaker}: ${turn.text}`);

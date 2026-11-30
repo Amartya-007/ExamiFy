@@ -7,6 +7,7 @@ Use this specification as a complete prompt to build the backend for **ExamiFy**
 ## 1. Product Overview & Architecture Prompt
 
 Build a production backend (REST API + WebSocket/WebRTC signaling for live voice sessions) that powers **ExamiFy**. The application allows users to:
+
 1. Sign up or sign in (email/password or Google OAuth).
 2. View a personalized dashboard with quick-start presets, pending/completed interviews, progress trends, day streaks, and a 5-axis skill map.
 3. Create custom mock interviews either via a structured form or via a live conversational **Voice Setup** call.
@@ -18,23 +19,24 @@ Build a production backend (REST API + WebSocket/WebRTC signaling for live voice
 
 ## 2. Frontend Routes, Visible UI Elements & Data Requirements
 
-| Route | Purpose | Visible UI Elements | Backend Data / Action Needed |
-| :--- | :--- | :--- | :--- |
-| `/` | Public Landing Page | Hero CTA, `#demo` auto-playing sample session (transcript + 5-skill report), `#how` 3-step cards, `#report` sample radar chart, `#faq` accordions, theme toggle | Static/public demo payload (optional `GET /api/demo-session` if served dynamically) |
-| `/sign-in/` | User Login | Email input, password input + visibility toggle, **Continue with Google** button, inline validation (`"Enter your email."`, `"Enter your password."`) | `POST /api/auth/signin`, `POST /api/auth/google` |
-| `/sign-up/` | User Registration | Name input (min 2 chars), email, password (min 8 chars) + visibility toggle, **Continue with Google** | `POST /api/auth/signup`, `POST /api/auth/google` |
-| `/dashboard/` | Main Workspace | Greeting (`Good afternoon, <Name>`), role subtitle (`Preparing for <Role> roles.`), **Start a mock interview** (**Quick start** preset, **Custom interview**, **Set up by voice**, pending interview banner e.g. `Not taken yet: Product Designer, 2 questions`), **Your interviews and reports** (filter pills: `All`, `Technical`, `Behavioral`, `Mixed` with counts; sort dropdown: `Most recent`, `Highest score`, etc.; List/Grid toggle; cards with title, focus, level, score or `New` badge, Retake & View report links), **Your progress** (average score, sparkline array, `Completed` count, `Day streak`), **Skill map** (5 horizontal bars + `"Focus on <skill> next."`), Sidebar **Recent reports** (title + score) & `Ctrl+K` Command Palette | `GET /api/dashboard`, `GET /api/interviews`, `GET /api/search` |
-| `/interview/` | Custom Interview Builder | Mode toggle (`Build with a form` vs `Set up by voice`), Role text input, Level pills (`Student`, `Junior`, `Mid`, `Senior`), Question count pills (`3`, `5`, `7`, `10` with dynamic duration estimate e.g. `~13 min`, `~18 min`), Focus cards (`Technical`, `Behavioral`, `Mixed`), Tech stack multi-select grid (max 8, custom `+ Add`) | `POST /api/interviews` (returns created `interviewId` to launch `/interview/[id]/`) |
-| `/interview/voice/` | Voice Setup Call | Mic/Camera/Speaker selectors, **Test speaker**, **Start setup call** -> Live view (`• Live`, `00:00` timer, Transcript/Scratchpad drawer, **End** -> `End setup?` modal) | `POST /api/voice-setup/sessions`, `WS /ws/voice-setup/:sessionId` (creates interview brief on completion) |
-| `/interview/[id]/` | Live Interview / Retake | Live AI interviewer audio/waveform, real-time candidate speech-to-text, question progress indicator (`1 / 5`), scratchpad, **End** button | `POST /api/interviews/:id/start`, `WS /ws/interviews/:id/live`, `POST /api/interviews/:id/complete` |
-| `/interview/[id]/feedback/` | Report & Transcript | Breadcrumb `← Dashboard`, header (role, level, timestamp, **Export PDF**, **Retake**), `Overview` & `Transcript <count>` tabs, Hero score gauge (`78`, `Strong · out of 100`), **"Work on next"** callout (`Technical 74/100`), **Skill by skill** bars, **Shape of your answers** 5-axis radar chart, actionable feedback text, alternating chat-bubble transcript | `GET /api/interviews/:id/feedback`, `POST /api/interviews/:id/retake`, `GET /api/interviews/:id/feedback/export` |
-| `/settings/` | Account Settings | `Profile` tab (avatar upload, disabled email, target role, comma-separated tech stack, level pills, **Save changes**), `Preferences` tab (`Live captions` toggle, `Appearance` theme), `Security` tab (password change, active sessions, delete account) | `GET /api/settings`, `PATCH /api/settings/profile`, `PATCH /api/settings/preferences`, `PATCH /api/settings/password`, `GET /api/settings/sessions`, `DELETE /api/settings/account` |
+| Route                       | Purpose                  | Visible UI Elements                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          | Backend Data / Action Needed                                                                                                                                                        |
+| :-------------------------- | :----------------------- | :----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | :---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `/`                         | Public Landing Page      | Hero CTA, `#demo` auto-playing sample session (transcript + 5-skill report), `#how` 3-step cards, `#report` sample radar chart, `#faq` accordions, theme toggle                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              | Static/public demo payload (optional `GET /api/demo-session` if served dynamically)                                                                                                 |
+| `/sign-in/`                 | User Login               | Email input, password input + visibility toggle, **Continue with Google** button, inline validation (`"Enter your email."`, `"Enter your password."`)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        | `POST /api/auth/signin`, `POST /api/auth/google`                                                                                                                                    |
+| `/sign-up/`                 | User Registration        | Name input (min 2 chars), email, password (min 8 chars) + visibility toggle, **Continue with Google**                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        | `POST /api/auth/signup`, `POST /api/auth/google`                                                                                                                                    |
+| `/dashboard/`               | Main Workspace           | Greeting (`Good afternoon, <Name>`), role subtitle (`Preparing for <Role> roles.`), **Start a mock interview** (**Quick start** preset, **Custom interview**, **Set up by voice**, pending interview banner e.g. `Not taken yet: Product Designer, 2 questions`), **Your interviews and reports** (filter pills: `All`, `Technical`, `Behavioral`, `Mixed` with counts; sort dropdown: `Most recent`, `Highest score`, etc.; List/Grid toggle; cards with title, focus, level, score or `New` badge, Retake & View report links), **Your progress** (average score, sparkline array, `Completed` count, `Day streak`), **Skill map** (5 horizontal bars + `"Focus on <skill> next."`), Sidebar **Recent reports** (title + score) & `Ctrl+K` Command Palette | `GET /api/dashboard`, `GET /api/interviews`, `GET /api/search`                                                                                                                      |
+| `/interview/`               | Custom Interview Builder | Mode toggle (`Build with a form` vs `Set up by voice`), Role text input, Level pills (`Student`, `Junior`, `Mid`, `Senior`), Question count pills (`3`, `5`, `7`, `10` with dynamic duration estimate e.g. `~13 min`, `~18 min`), Focus cards (`Technical`, `Behavioral`, `Mixed`), Tech stack multi-select grid (max 8, custom `+ Add`)                                                                                                                                                                                                                                                                                                                                                                                                                     | `POST /api/interviews` (returns created `interviewId` to launch `/interview/[id]/`)                                                                                                 |
+| `/interview/voice/`         | Voice Setup Call         | Mic/Camera/Speaker selectors, **Test speaker**, **Start setup call** -> Live view (`• Live`, `00:00` timer, Transcript/Scratchpad drawer, **End** -> `End setup?` modal)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     | `POST /api/voice-setup/sessions`, `WS /ws/voice-setup/:sessionId` (creates interview brief on completion)                                                                           |
+| `/interview/[id]/`          | Live Interview / Retake  | Live AI interviewer audio/waveform, real-time candidate speech-to-text, question progress indicator (`1 / 5`), scratchpad, **End** button                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    | `POST /api/interviews/:id/start`, `WS /ws/interviews/:id/live`, `POST /api/interviews/:id/complete`                                                                                 |
+| `/interview/[id]/feedback/` | Report & Transcript      | Breadcrumb `← Dashboard`, header (role, level, timestamp, **Export PDF**, **Retake**), `Overview` & `Transcript <count>` tabs, Hero score gauge (`78`, `Strong · out of 100`), **"Work on next"** callout (`Technical 74/100`), **Skill by skill** bars, **Shape of your answers** 5-axis radar chart, actionable feedback text, alternating chat-bubble transcript                                                                                                                                                                                                                                                                                                                                                                                          | `GET /api/interviews/:id/feedback`, `POST /api/interviews/:id/retake`, `GET /api/interviews/:id/feedback/export`                                                                    |
+| `/settings/`                | Account Settings         | `Profile` tab (avatar upload, disabled email, target role, comma-separated tech stack, level pills, **Save changes**), `Preferences` tab (`Live captions` toggle, `Appearance` theme), `Security` tab (password change, active sessions, delete account)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     | `GET /api/settings`, `PATCH /api/settings/profile`, `PATCH /api/settings/preferences`, `PATCH /api/settings/password`, `GET /api/settings/sessions`, `DELETE /api/settings/account` |
 
 ---
 
 ## 3. Exact API Specification
 
 All authenticated endpoints require `Authorization: Bearer <accessToken>` (or an `HttpOnly` session cookie). Standard error format:
+
 ```json
 {
   "error": {
@@ -48,6 +50,7 @@ All authenticated endpoints require `Authorization: Bearer <accessToken>` (or an
 ### 3.1 Authentication
 
 #### `POST /api/auth/signup`
+
 - **UI Trigger:** Sign-up form submit on `/sign-up/`.
 - **Validation:** `name.trim().length >= 2`, valid `email`, `password.length >= 8`.
 - **Request:**
@@ -75,20 +78,24 @@ All authenticated endpoints require `Authorization: Bearer <accessToken>` (or an
   ```
 
 #### `POST /api/auth/signin`
+
 - **UI Trigger:** Sign-in form submit on `/sign-in/`.
 - **Request:** `{ "email": "aarav@example.com", "password": "securePassword123" }`
 - **Response (`200 OK`):** Same shape as `/api/auth/signup`.
 
 #### `POST /api/auth/google`
+
 - **UI Trigger:** **Continue with Google** button on `/sign-in/` or `/sign-up/`.
 - **Request:** `{ "idToken": "<google_oauth_id_token>" }`
 - **Response (`200 OK`):** Same shape as `/api/auth/signup`.
 
 #### `POST /api/auth/signout`
+
 - **UI Trigger:** **Sign out** in sidebar user popover.
 - **Response (`204 No Content`)**
 
 #### `GET /api/auth/me`
+
 - **UI Trigger:** App shell hydration (sidebar user menu, greeting, theme).
 - **Response (`200 OK`):** Returns `user` object + `preferences: { "liveCaptions": true, "theme": "dark" | "light" | "system" }`.
 
@@ -97,6 +104,7 @@ All authenticated endpoints require `Authorization: Bearer <accessToken>` (or an
 ### 3.2 Dashboard, Progress & Command Palette
 
 #### `GET /api/dashboard`
+
 - **UI Trigger:** Initial load of `/dashboard/` and sidebar `Recent reports`.
 - **Response (`200 OK`):**
   ```json
@@ -154,12 +162,19 @@ All authenticated endpoints require `Authorization: Bearer <accessToken>` (or an
   ```
 
 #### `GET /api/search?q=<query>`
+
 - **UI Trigger:** `Ctrl+K` / Sidebar **Search** command palette.
 - **Response (`200 OK`):**
   ```json
   {
     "interviews": [
-      { "id": "i1", "title": "Frontend Developer", "focus": "Technical", "score": 78, "route": "/interview/i1/feedback/" }
+      {
+        "id": "i1",
+        "title": "Frontend Developer",
+        "focus": "Technical",
+        "score": 78,
+        "route": "/interview/i1/feedback/"
+      }
     ]
   }
   ```
@@ -169,6 +184,7 @@ All authenticated endpoints require `Authorization: Bearer <accessToken>` (or an
 ### 3.3 Interviews & Custom Builder
 
 #### `GET /api/interviews`
+
 - **UI Trigger:** **Your interviews and reports** section on `/dashboard/`.
 - **Query Params:**
   - `focus`: `all` | `technical` | `behavioral` | `mixed`
@@ -214,6 +230,7 @@ All authenticated endpoints require `Authorization: Bearer <accessToken>` (or an
   ```
 
 #### `POST /api/interviews`
+
 - **UI Trigger:** Submitting the form on `/interview/` or clicking **Quick start** on `/dashboard/`.
 - **Validation:** `level` in `["Student", "Junior", "Mid", "Senior"]`, `questionCount` in `[3, 5, 7, 10]` (or custom), `focus` in `["Technical", "Behavioral", "Mixed"]`, `techStack.length <= 8`.
 - **Request:**
@@ -243,10 +260,12 @@ All authenticated endpoints require `Authorization: Bearer <accessToken>` (or an
   ```
 
 #### `GET /api/interviews/:id`
+
 - **UI Trigger:** Loading `/interview/[id]/` before starting the live session.
 - **Response (`200 OK`):** Returns full interview configuration and pre-generated opening prompt/questions.
 
 #### `POST /api/interviews/:id/retake`
+
 - **UI Trigger:** Clicking **Retake** on `/dashboard/` cards or `/interview/[id]/feedback/`.
 - **Response (`201 Created`):** Clones the interview configuration into a new `not_started` interview record and returns `{ "id": "i7", "redirectUrl": "/interview/i7/" }`.
 
@@ -255,6 +274,7 @@ All authenticated endpoints require `Authorization: Bearer <accessToken>` (or an
 ### 3.4 Voice Setup & Live Interview Real-Time APIs
 
 #### `POST /api/voice-setup/sessions`
+
 - **UI Trigger:** Clicking **Start setup call** on `/interview/voice/`.
 - **Response (`201 Created`):**
   ```json
@@ -266,20 +286,24 @@ All authenticated endpoints require `Authorization: Bearer <accessToken>` (or an
   ```
 
 #### `WS /ws/voice-setup/:sessionId`
+
 - **Purpose:** Bidirectional audio/text stream where the AI assistant asks the user what role, level, focus, and tech stack they want to practice.
 - **Client -> Server Events:** `audio_chunk` (PCM/Opus), `scratchpad_update` (`{ "text": "..." }`), `end_setup` (`{ "confirm": true }`).
 - **Server -> Client Events:** `ai_audio_chunk`, `transcript_line` (`{ "speaker": "ai" | "user", "text": "...", "timestamp": "..." }`), `setup_completed` (`{ "interviewId": "i8", "redirectUrl": "/interview/i8/" }`).
 
 #### `POST /api/interviews/:id/start`
+
 - **UI Trigger:** Starting the live mock interview on `/interview/[id]/`.
 - **Response (`200 OK`):** `{ "wsUrl": "wss://api.examify.dev/ws/interviews/i6/live", "startedAt": "2026-11-26T17:40:00Z" }`.
 
 #### `WS /ws/interviews/:id/live`
+
 - **Purpose:** Conducts the multi-turn voice interview, streams live captions/transcripts, tracks current question index (`1..questionCount`), and accepts scratchpad notes.
 - **Client -> Server Events:** `audio_chunk`, `scratchpad_update`, `finish_answer`, `end_interview`.
 - **Server -> Client Events:** `ai_audio_chunk`, `transcript_line`, `question_progress` (`{ "current": 2, "total": 5 }`), `interview_completed` (`{ "feedbackUrl": "/interview/i6/feedback/" }`).
 
 #### `POST /api/interviews/:id/complete`
+
 - **UI Trigger:** Ending an interview early or finalizing after the last question.
 - **Response (`200 OK`):** Runs AI evaluation across the 5 skills, updates user's `progress.averageScore`, `completedCount`, `dayStreak`, and `skillMap`, and returns `{ "status": "completed", "feedbackUrl": "/interview/i6/feedback/" }`.
 
@@ -288,6 +312,7 @@ All authenticated endpoints require `Authorization: Bearer <accessToken>` (or an
 ### 3.5 Feedback Report & Transcript
 
 #### `GET /api/interviews/:id/feedback`
+
 - **UI Trigger:** Rendering `/interview/[id]/feedback/` (`Overview` and `Transcript` tabs).
 - **Response (`200 OK`):**
   ```json
@@ -305,24 +330,60 @@ All authenticated endpoints require `Authorization: Bearer <accessToken>` (or an
       "advice": "Go deeper on React reconciliation and state synchronization edge cases."
     },
     "skills": [
-      { "key": "communication", "label": "Communication", "score": 82, "summary": "Clear, structured explanations." },
-      { "key": "problem_solving", "label": "Problem solving", "score": 80, "summary": "Strong step-by-step debugging." },
-      { "key": "role_fit", "label": "Role fit", "score": 79, "summary": "Solid grasp of frontend workflows." },
-      { "key": "technical", "label": "Technical", "score": 74, "summary": "Expand on rendering internals." },
-      { "key": "confidence", "label": "Confidence", "score": 75, "summary": "Steady pacing; fewer filler words needed." }
+      {
+        "key": "communication",
+        "label": "Communication",
+        "score": 82,
+        "summary": "Clear, structured explanations."
+      },
+      {
+        "key": "problem_solving",
+        "label": "Problem solving",
+        "score": 80,
+        "summary": "Strong step-by-step debugging."
+      },
+      {
+        "key": "role_fit",
+        "label": "Role fit",
+        "score": 79,
+        "summary": "Solid grasp of frontend workflows."
+      },
+      {
+        "key": "technical",
+        "label": "Technical",
+        "score": 74,
+        "summary": "Expand on rendering internals."
+      },
+      {
+        "key": "confidence",
+        "label": "Confidence",
+        "score": 75,
+        "summary": "Steady pacing; fewer filler words needed."
+      }
     ],
     "radarData": {
       "axes": ["Communication", "Technical", "Problem solving", "Role fit", "Confidence"],
       "values": [82, 74, 80, 79, 75]
     },
     "transcript": [
-      { "id": "t1", "speaker": "interviewer", "text": "Walk me through how you prevent unnecessary re-renders in React.", "timestamp": "00:12" },
-      { "id": "t2", "speaker": "candidate", "text": "I start by profiling with React DevTools before reaching for memoization...", "timestamp": "00:28" }
+      {
+        "id": "t1",
+        "speaker": "interviewer",
+        "text": "Walk me through how you prevent unnecessary re-renders in React.",
+        "timestamp": "00:12"
+      },
+      {
+        "id": "t2",
+        "speaker": "candidate",
+        "text": "I start by profiling with React DevTools before reaching for memoization...",
+        "timestamp": "00:28"
+      }
     ]
   }
   ```
 
 #### `GET /api/interviews/:id/feedback/export`
+
 - **UI Trigger:** **Export PDF** button on `/interview/[id]/feedback/`.
 - **Response (`200 OK`):** `Content-Type: application/pdf` binary stream (or structured print-ready payload).
 
@@ -331,6 +392,7 @@ All authenticated endpoints require `Authorization: Bearer <accessToken>` (or an
 ### 3.6 Settings & Security
 
 #### `GET /api/settings`
+
 - **UI Trigger:** Loading `/settings/`.
 - **Response (`200 OK`):**
   ```json
@@ -351,25 +413,30 @@ All authenticated endpoints require `Authorization: Bearer <accessToken>` (or an
   ```
 
 #### `PATCH /api/settings/profile`
+
 - **UI Trigger:** **Save changes** on `/settings/` (`Profile` tab).
 - **Request:** `{ "name": "Aarav Mehta", "targetRole": "Frontend Developer", "level": "Mid", "techStack": ["React", "TypeScript", "Next.js"], "avatarUrl": "..." }`
 - **Response (`200 OK`):** Returns updated `profile` object (triggers `"Profile saved"` toast).
 
 #### `PATCH /api/settings/preferences`
+
 - **UI Trigger:** Toggling `Live captions` or changing `Appearance` (`Light` | `Dark` | `System`).
 - **Request:** `{ "liveCaptions": false, "theme": "light" }`
 - **Response (`200 OK`):** Returns updated `preferences`.
 
 #### `PATCH /api/settings/password`
+
 - **UI Trigger:** Password update form on `Security` tab.
 - **Request:** `{ "currentPassword": "...", "newPassword": "..." }`
 - **Response (`200 OK`):** `{ "updated": true }`
 
 #### `GET /api/settings/sessions`
+
 - **UI Trigger:** Active sessions list on `Security` tab.
 - **Response (`200 OK`):** `{ "sessions": [{ "id": "sess_1", "device": "Chrome on Linux", "lastActiveAt": "2026-11-26T17:30:00Z", "current": true }] }`
 
 #### `DELETE /api/settings/account`
+
 - **UI Trigger:** **Delete account** action on `Security` tab.
 - **Request:** `{ "confirmEmail": "aarav@example.com" }`
 - **Response (`204 No Content`)**

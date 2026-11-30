@@ -1,0 +1,5 @@
+# Keep LF in the working tree on every OS so Prettier's endOfLine check holds.
+* text=auto eol=lf
+*.wav binary
+*.png binary
+*.ico binary

@@ -14,11 +14,7 @@ export function PATCH(req: Request) {
       password: x.newPassword,
       current_password: x.currentPassword,
     });
-    if (error)
-      throw new HttpError(
-        400,
-        "Password update failed. Check your current password.",
-      );
+    if (error) throw new HttpError(400, "Password update failed. Check your current password.");
     return { updated: true };
   });
 }

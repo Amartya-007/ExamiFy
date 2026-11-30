@@ -1,4 +1,4 @@
-import { authenticated, endpoint, HttpError } from "@/lib/http";
+import { authenticated, endpoint } from "@/lib/http";
 import { profileSchema, updateProfile } from "@/lib/settings";
 import { z } from "zod";
 import { privilegedDb } from "@/lib/db";
@@ -48,9 +48,7 @@ export function PATCH(req: Request) {
         .parse(body);
       const patch = {
         user_id: user.id,
-        ...(x.liveCaptions !== undefined
-          ? { live_captions: x.liveCaptions }
-          : {}),
+        ...(x.liveCaptions !== undefined ? { live_captions: x.liveCaptions } : {}),
         ...(x.theme ? { theme: x.theme } : {}),
       };
       const { data, error } = await privilegedDb()

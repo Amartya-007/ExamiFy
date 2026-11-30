@@ -1,6 +1,7 @@
 import { authenticated, endpoint, HttpError } from "@/lib/http";
 import { saveInterview } from "@/lib/practice";
 import { createInterviewSchema, interviewSpec } from "@/lib/interviews";
+import { estimatedMinutes } from "@/lib/presentation";
 
 // Create a new interview for the authenticated user.
 export function POST(req: Request) {
@@ -9,21 +10,15 @@ export function POST(req: Request) {
     const input = createInterviewSchema.parse(await req.json());
 
     // Generate and save the interview.
-    const interview = await saveInterview(
-      user.id,
-      interviewSpec(input),
-      undefined,
-      input.source,
-    );
+    const interview = await saveInterview(user.id, interviewSpec(input), undefined, input.source);
 
-    // Return the newly created interview details.
     return Response.json(
       {
         id: interview.id,
         role: input.role,
         level: input.level,
         questionCount: input.questionCount,
-        estimatedMinutes: Math.ceil(input.questionCount * 2.6),
+        estimatedMinutes: estimatedMinutes(input.questionCount),
         focus: input.focus,
         techStack: input.techStack,
         status: "not_started",
@@ -101,19 +96,13 @@ export function GET(req: Request) {
     const items = (interviews ?? []).map((item) => {
       const attempt = latest.get(item.id);
 
-      const feedback = Array.isArray(attempt?.feedback)
-        ? attempt.feedback[0]
-        : attempt?.feedback;
+      const feedback = Array.isArray(attempt?.feedback) ? attempt.feedback[0] : attempt?.feedback;
 
       const report = feedback?.report as { totalScore?: number } | undefined;
 
       const questionCount = item.questions.length;
 
-      const status = attempt?.ended_at
-        ? "completed"
-        : attempt
-          ? "in_progress"
-          : "not_started";
+      const status = attempt?.ended_at ? "completed" : attempt ? "in_progress" : "not_started";
 
       // Update interview category counts.
       counts.all++;
@@ -138,7 +127,7 @@ export function GET(req: Request) {
         level: item.level,
         focus: item.type,
         questionCount,
-        estimatedMinutes: Math.ceil(questionCount * 2.6),
+        estimatedMinutes: estimatedMinutes(questionCount),
         techStack: item.techstack,
         status,
         score: report?.totalScore ?? null,
@@ -149,9 +138,7 @@ export function GET(req: Request) {
 
     // Apply the requested focus filter.
     const filtered =
-      focus === "all"
-        ? items
-        : items.filter((item) => item.focus.toLowerCase() === focus);
+      focus === "all" ? items : items.filter((item) => item.focus.toLowerCase() === focus);
 
     // Sort interviews while keeping unscored entries last.
     switch (sort) {
@@ -164,7 +151,6 @@ export function GET(req: Request) {
         break;
     }
 
-    // Return category counts and filtered interviews.
     return {
       counts,
       items: filtered,

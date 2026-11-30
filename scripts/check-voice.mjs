@@ -58,8 +58,7 @@ try {
             },
       );
       const data = await response.json();
-      if (!response.ok)
-        throw new Error(data.error?.message || "Request failed.");
+      if (!response.ok) throw new Error(data.error?.message || "Request failed.");
       return data;
     }
     const safe = (fn) => async (e) => {
@@ -110,8 +109,7 @@ try {
           {
             caption: (turn) => status(turn.role + " — " + turn.content),
             disconnected,
-            audioBlocked: () =>
-              status("Click Enable playback to hear the interviewer."),
+            audioBlocked: () => status("Click Enable playback to hear the interviewer."),
           },
         );
         last = active.id;
@@ -135,8 +133,7 @@ try {
     el("play").onclick = safe(() => active.enablePlayback());
     el("report").onclick = safe(async () => {
       const attempt = await api("/api/attempts/" + last);
-      if (!attempt.ended_at)
-        await api("/api/attempts/" + last + "?recover=1", {});
+      if (!attempt.ended_at) await api("/api/attempts/" + last + "?recover=1", {});
       if (attempt.mode === "setup") {
         if (attempt.interview_id) el("interview").value = attempt.interview_id;
         return status(
@@ -150,19 +147,11 @@ try {
     });
   });
   if (headless) {
-    if (
-      !(await page
-        .getByRole("button", { name: "Practice", exact: true })
-        .isDisabled())
-    )
+    if (!(await page.getByRole("button", { name: "Practice", exact: true }).isDisabled()))
       throw Error("Fixture should require sign-in.");
-    console.log(
-      "Voice fixture loaded and browser adapter bundled. No provider calls made.",
-    );
+    console.log("Voice fixture loaded and browser adapter bundled. No provider calls made.");
   } else {
-    console.log(
-      "Complete the test in the browser. Close the tab when finished.",
-    );
+    console.log("Complete the test in the browser. Close the tab when finished.");
     await page.waitForEvent("close", { timeout: 0 });
   }
 } finally {

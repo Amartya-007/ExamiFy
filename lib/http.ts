@@ -1,8 +1,9 @@
 import { NextResponse } from "next/server";
 import { ZodError } from "zod";
-import { sessionDb } from "./db";
+import { privilegedDb, sessionDb } from "./db";
 import { appUrl } from "./env";
 
+// Custom HTTP error with standardized error codes.
 export class HttpError extends Error {
   constructor(
     public status: number,
@@ -14,68 +15,139 @@ export class HttpError extends Error {
   }
 }
 
-// Maps application status values to HTTP status codes.
+// Map HTTP status codes to application error codes.
 function statusCode(status: number) {
-  if (status === 400) return "VALIDATION_ERROR";
-  if (status === 401) return "UNAUTHENTICATED";
-  if (status === 403) return "FORBIDDEN";
-  if (status === 404) return "NOT_FOUND";
-  if (status === 409) return "CONFLICT";
-  if (status === 429) return "RATE_LIMITED";
-  return status >= 500 ? "INTERNAL_ERROR" : "REQUEST_FAILED";
+  switch (status) {
+    case 400:
+      return "VALIDATION_ERROR";
+
+    case 401:
+      return "UNAUTHENTICATED";
+
+    case 403:
+      return "FORBIDDEN";
+
+    case 404:
+      return "NOT_FOUND";
+
+    case 409:
+      return "CONFLICT";
+
+    case 429:
+      return "RATE_LIMITED";
+
+    default:
+      return status >= 500 ? "INTERNAL_ERROR" : "REQUEST_FAILED";
+  }
 }
-// Resolves the current authenticated database session and user.
-export async function authenticated() {
-  const db = await sessionDb();
+
+type AccountAccess = "normal" | "receipts" | "cancel-subscription" | "delete-account";
+const suspendedAccess: ReadonlySet<AccountAccess> = new Set([
+  "receipts",
+  "cancel-subscription",
+  "delete-account",
+]);
+
+// Read current status from the database, including when the Supabase session predates suspension.
+export async function accountAuthorization(userId: string) {
+  const { data, error } = await privilegedDb()
+    .from("account_access")
+    .select("role,status,permissions")
+    .eq("owner_id", userId)
+    .maybeSingle();
+  if (error) throw error;
+  if (
+    !data ||
+    (data.status !== "active" && data.status !== "suspended") ||
+    (typeof data.role !== "string" || !Array.isArray(data.permissions) || !data.permissions.every((p: unknown) => typeof p === "string"))
+  ) {
+    throw new HttpError(503, "Account access is temporarily unavailable.");
+  }
+  return data as { status: "active" | "suspended"; role: string; permissions: string[] };
+}
+
+export async function verifiedSession(options?: { readOnly?: boolean }) {
+  const db = await sessionDb(options);
+
   const {
     data: { user },
   } = await db.auth.getUser();
-  if (!user) throw new HttpError(401, "Sign in to continue.");
-  return { db, user };
+
+  if (!user) return null;
+  return { db, user, account: await accountAuthorization(user.id) };
 }
-// Executes a route handler and standardizes its HTTP response.
+
+export async function authenticated(access: AccountAccess = "normal") {
+  const session = await verifiedSession();
+  if (!session) throw new HttpError(401, "Sign in to continue.");
+  if (session.account.status === "suspended" && !suspendedAccess.has(access)) {
+    throw new HttpError(403, "This account is suspended.", "ACCOUNT_SUSPENDED");
+  }
+  return session;
+}
+
+// Execute route handlers and standardize HTTP responses.
 export async function endpoint(req: Request, run: () => Promise<unknown>) {
   try {
     const origin = req.headers.get("origin");
-    if (
-      req.method !== "GET" &&
-      origin &&
-      origin !== new URL(appUrl("/")).origin
-    )
+
+    // Validate the request origin for non-GET requests.
+    if (req.method !== "GET" && origin && origin !== new URL(appUrl("/")).origin) {
       throw new HttpError(403, "Invalid request origin.");
+    }
+
     const value = await run();
-    if (value instanceof Response) return value;
+
+    if (value instanceof Response) {
+      return value;
+    }
+
     return NextResponse.json(value, {
-      headers: { "Cache-Control": "private, no-store" },
+      headers: {
+        "Cache-Control": "private, no-store",
+      },
     });
   } catch (e) {
-    const bad = e instanceof ZodError || e instanceof SyntaxError;
-    const status = e instanceof HttpError ? e.status : bad ? 400 : 500;
-    if (status === 500)
+    const isHttpError = e instanceof HttpError;
+    const isValidationError = e instanceof ZodError || e instanceof SyntaxError;
+
+    const status = isHttpError ? e.status : isValidationError ? 400 : 500;
+
+    // Log unexpected server errors without exposing sensitive details.
+    if (status === 500) {
+      const pathname = new URL(req.url).pathname.replace(
+        /^(\/api\/billing\/receipts\/)[^/]+$/,
+        "$1[id]",
+      );
       console.error(
         "Request failed",
         req.method,
-        new URL(req.url).pathname,
+        pathname,
         e instanceof Error ? e.name : "database error",
       );
+    }
+
     const firstIssue = e instanceof ZodError ? e.issues[0] : undefined;
-    const message =
-      e instanceof HttpError
-        ? e.message
-        : bad
-          ? "Invalid request."
-          : "Request failed. Try again.";
-    const code =
-      e instanceof HttpError
-        ? e.code
-        : bad
-          ? "VALIDATION_ERROR"
-          : "INTERNAL_ERROR";
-    const field =
-      e instanceof HttpError ? e.field : firstIssue?.path[0]?.toString();
+
+    const message = isHttpError
+      ? e.message
+      : isValidationError
+        ? "Invalid request."
+        : "Request failed. Try again.";
+
+    const code = isHttpError ? e.code : isValidationError ? "VALIDATION_ERROR" : "INTERNAL_ERROR";
+
+    const field = isHttpError ? e.field : firstIssue?.path[0]?.toString();
+
     return NextResponse.json(
-      { error: { code, message, ...(field ? { field } : {}) } },
-      { status },
+      {
+        error: {
+          code,
+          message,
+          ...(field ? { field } : {}),
+        },
+      },
+      { status, headers: { "Cache-Control": "private, no-store" } },
     );
   }
 }

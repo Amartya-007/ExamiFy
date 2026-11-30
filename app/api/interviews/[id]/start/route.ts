@@ -13,12 +13,7 @@ export function POST(req: Request, ctx: { params: Promise<{ id: string }> }) {
       .maybeSingle();
     if (error) throw error;
     if (!data) throw new HttpError(404, "Interview not found.");
-    const session = await createVoiceSession(
-      user.id,
-      "practice",
-      id,
-      data.questions,
-    );
+    const session = await createVoiceSession(user.id, "practice", id, data.questions);
     return {
       session,
       startedAt: new Date().toISOString(),

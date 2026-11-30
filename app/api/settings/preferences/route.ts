@@ -15,9 +15,7 @@ export function PATCH(req: Request) {
     const body = schema.parse(await req.json());
     const patch = {
       user_id: user.id,
-      ...(body.liveCaptions !== undefined
-        ? { live_captions: body.liveCaptions }
-        : {}),
+      ...(body.liveCaptions !== undefined ? { live_captions: body.liveCaptions } : {}),
       ...(body.theme ? { theme: body.theme } : {}),
     };
     const { data, error } = await privilegedDb()

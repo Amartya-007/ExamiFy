@@ -1,9 +1,40 @@
+# Installed dependencies and generated builds
 node_modules/
 .next/
 dist/
 *.tsbuildinfo
+
+# Local credentials and provider configuration
 .env*
 !.env.example
+client_secret*.json
+*-firebase-adminsdk-*.json
+*.pem
+*.key
+*.p12
+*.pfx
+.vercel/
 supabase/.temp/
 supabase/.branches/
-.vercel/
+
+# Local captures, recordings and audit inventories
+/.playwright-cli/
+/output/
+/docs/assemblyai-*.wav
+/docs/security-review/
+/scripts/tmp-settle.mts
+playwright-report/
+test-results/
+coverage/
+*.log
+
+# Local agent configuration and links to the canonical .agents/skills
+/.codex/
+/.claude/skills/
+/.junie/skills/
+/.kiro/skills/
+/skills/
+
+# Operating system metadata
+.DS_Store
+Thumbs.db

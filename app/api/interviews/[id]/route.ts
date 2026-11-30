@@ -42,9 +42,7 @@ export function GET(req: Request, ctx: { params: Promise<{ id: string }> }) {
     }
 
     // Normalize feedback and extract the overall score.
-    const feedback = Array.isArray(attempt?.feedback)
-      ? attempt.feedback[0]
-      : attempt?.feedback;
+    const feedback = Array.isArray(attempt?.feedback) ? attempt.feedback[0] : attempt?.feedback;
 
     const report = feedback?.report as { totalScore?: number } | undefined;
 
@@ -52,14 +50,8 @@ export function GET(req: Request, ctx: { params: Promise<{ id: string }> }) {
     const questionCount = interview.questions.length;
     const estimatedMinutes = Math.ceil(questionCount * 2.6);
 
-    // Determine the current interview status.
-    const status = attempt?.ended_at
-      ? "completed"
-      : attempt
-        ? "in_progress"
-        : "not_started";
+    const status = attempt?.ended_at ? "completed" : attempt ? "in_progress" : "not_started";
 
-    // Return interview details and practice progress.
     return {
       id: interview.id,
       role: interview.role,

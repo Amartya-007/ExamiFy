@@ -1,6 +1,7 @@
 FROM node:22-bookworm-slim AS build
 WORKDIR /app
-COPY package*.json ./
+COPY package*.json .npmrc ./
+RUN npm install --global --ignore-scripts npm@12.0.2
 RUN npm ci
 COPY tsconfig.json ./
 COPY src ./src

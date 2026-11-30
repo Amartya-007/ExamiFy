@@ -14,7 +14,6 @@ const input = z.discriminatedUnion("mode", [
 ]);
 
 // Create a LiveKit voice interview session.
-// Processes a voice mode request.
 export function POST(req: Request) {
   return endpoint(req, async () => {
     // Authenticate the user and validate the request.

@@ -1,7 +1,7 @@
 import type { Turn } from "./interviews";
 
-// Skill identifiers and display labels.
-export const skillKeys = [
+// Skill identifiers and display labels, in report order.
+const skillKeys = [
   "communication",
   "technical",
   "problem_solving",
@@ -9,7 +9,7 @@ export const skillKeys = [
   "confidence",
 ] as const;
 
-export const skillLabels = [
+const skillLabels = [
   "Communication",
   "Technical",
   "Problem solving",
@@ -17,15 +17,13 @@ export const skillLabels = [
   "Confidence",
 ] as const;
 
-// Estimate interview duration in minutes.
-// Estimates interview duration from the question count.
+// Estimated interview length in minutes for a question count.
 export function estimatedMinutes(questionCount: number) {
   return Math.ceil(questionCount * 2.6);
 }
 
-// Categorize the overall interview score.
-// Maps a numerical score to a presentation band.
-export function scoreBand(score: number) {
+// Maps an overall score to a presentation band.
+function scoreBand(score: number) {
   return score >= 80
     ? "Excellent"
     : score >= 70
@@ -35,33 +33,32 @@ export function scoreBand(score: number) {
         : "Getting started";
 }
 
-// Transform the interview report into a frontend-compatible response.
 // Builds the user-facing view model for an interview report.
-export function reportView(attempt: any, interview: any, report: any) {
-  const scores = report.categoryScores as {
-    name: string;
-    score: number;
-    comment: string;
-  }[];
+type ReportAttempt = {
+  interview_id: string;
+  ended_at: string;
+  transcript: Turn[];
+};
+type ReportInterview = { role: string; level: string; type: string };
+type StoredReport = {
+  totalScore: number;
+  categoryScores: { name: string; score: number; comment: string }[];
+  strengths: string[];
+  areasForImprovement: string[];
+  finalAssessment: string;
+};
 
-  const keys = [
-    "communication",
-    "technical",
-    "problem_solving",
-    "role_fit",
-    "confidence",
-  ];
+export function reportView(
+  attempt: ReportAttempt,
+  interview: ReportInterview,
+  report: StoredReport,
+) {
+  const scores = report.categoryScores;
 
-  const labels = [
-    /communication/i,
-    /technical/i,
-    /problem/i,
-    /cultural|role.fit/i,
-    /confidence/i,
-  ];
+  // Stored category names vary between grader versions; match them loosely.
+  const labels = [/communication/i, /technical/i, /problem/i, /cultural|role.fit/i, /confidence/i];
 
-  // Map report categories to standardized skill data.
-  const skills = keys.map((key, i) => {
+  const skills = skillKeys.map((key, i) => {
     const s = scores.find((x) => labels[i].test(x.name));
 
     return {
@@ -76,11 +73,16 @@ export function reportView(attempt: any, interview: any, report: any) {
   const weakest = [...skills].sort((a, b) => a.score - b.score)[0];
 
   // Convert conversation turns into transcript entries.
-  const transcript = (attempt.transcript as Turn[]).map((t, i) => ({
+  const transcript = attempt.transcript.map((t, i) => ({
     id: String(i + 1),
     speaker: t.role === "assistant" ? "interviewer" : "candidate",
     text: t.content,
-    timestamp: "",
+    timestamp:
+      t.offsetSeconds === undefined
+        ? ""
+        : String(Math.floor(t.offsetSeconds / 60)).padStart(2, "0") +
+          ":" +
+          String(t.offsetSeconds % 60).padStart(2, "0"),
   }));
 
   // Build the interview feedback response.

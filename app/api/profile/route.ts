@@ -1,6 +1,6 @@
 import { z } from "zod";
-import { authenticated, endpoint, HttpError } from "@/lib/http";
-import { privilegedDb } from "@/lib/db";
+import { authenticated, endpoint } from "@/lib/http";
+import { deleteOwnAccount } from "@/lib/billing/account-deletion";
 
 const fields = z
   .object({
@@ -26,11 +26,7 @@ const fields = z
 export function GET(req: Request) {
   return endpoint(req, async () => {
     const { db, user } = await authenticated();
-    const { data, error } = await db
-      .from("profiles")
-      .select("*")
-      .eq("id", user.id)
-      .single();
+    const { data, error } = await db.from("profiles").select("*").eq("id", user.id).single();
     if (error) throw error;
     return { ...data, email: user.email };
   });
@@ -53,22 +49,8 @@ export function PATCH(req: Request) {
 // Deletes the authenticated user's profile.
 export function DELETE(req: Request) {
   return endpoint(req, async () => {
-    const { db, user } = await authenticated();
     z.object({ confirmation: z.literal("DELETE") }).parse(await req.json());
-    const { data: verified } = await db.auth.getClaims();
-    const recent = verified?.claims.amr?.some(
-      (method) =>
-        typeof method === "object" &&
-        method.timestamp > Date.now() / 1000 - 600 &&
-        method.method !== "token_refresh",
-    );
-    if (!recent)
-      throw new HttpError(403, "Sign in again before deleting your account.");
-    const { error: signOutError } = await db.auth.signOut({ scope: "global" });
-    if (signOutError)
-      throw new HttpError(503, "Could not revoke sessions. Try again.");
-    const { error } = await privilegedDb().auth.admin.deleteUser(user.id);
-    if (error) throw new HttpError(500, "Account deletion failed.");
+    await deleteOwnAccount();
     return { ok: true };
   });
 }

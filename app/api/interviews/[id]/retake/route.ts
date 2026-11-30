@@ -42,7 +42,6 @@ export function POST(req: Request, ctx: { params: Promise<{ id: string }> }) {
       throw error;
     }
 
-    // Return the new interview ID and redirect URL.
     return Response.json(
       {
         id: data.id,
