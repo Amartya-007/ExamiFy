@@ -41,9 +41,10 @@ test("valid open action returns HTTP 200 with session details", async (t) => {
   assert.deepEqual(calls, ["GET attempts", "POST admit_ai_provider"]);
 });
 
-// (b) Expired credit (503 path) — admit returns unrecognised status → HttpError(503);
-//     cleanup PATCH and settle_ai_credit must fire.
-test("expired credit triggers HTTP 503, cleanup PATCH, and settle_ai_credit", async (t) => {
+// (b) Unrecognized admit status → HTTP 503; cleanup PATCH and settle_ai_credit must fire.
+//     Note: admit_ai_provider never returns {status:"expired"} in production. This test
+//     exercises the default branch in admit() as a safety net for unknown future statuses.
+test("unrecognized admit status triggers HTTP 503, cleanup PATCH, and settle_ai_credit", async (t) => {
   const id = randomUUID(), owner = randomUUID(), key = randomUUID(), worker = randomUUID();
   Object.assign(process.env, {
     AGENT_CALLBACK_SECRET: key,
@@ -60,7 +61,7 @@ test("expired credit triggers HTTP 503, cleanup PATCH, and settle_ai_credit", as
     if (name === "attempts" && req.method === "GET")
       return Response.json({ id, mode: "practice", owner_id: owner, worker_id: null, ended_at: null });
     if (name === "admit_ai_provider")
-      // 'expired' falls to the default branch in admit() → throws unavailable() → HTTP 503
+      // 'expired' is not a real status; it hits admit()'s default branch → throws unavailable() → HTTP 503
       return Response.json({ status: "expired" });
     if (name === "attempts" && req.method === "PATCH") {
       assert.equal(searchParams.get("id"), "eq." + id);
@@ -85,6 +86,58 @@ test("expired credit triggers HTTP 503, cleanup PATCH, and settle_ai_credit", as
     { params: Promise.resolve({ id }) },
   );
   assert.equal(response.status, 503);
+  assert.deepEqual(calls, [
+    "GET attempts",
+    "POST admit_ai_provider",
+    "PATCH attempts",
+    "POST settle_ai_credit",
+  ]);
+});
+
+// (b2) Expired credit (real production path) — admit_ai_provider returns {status:"invalid"} →
+//      admit() throws HttpError(409); cleanup PATCH and settle_ai_credit must fire.
+test("expired credit (invalid status) triggers HTTP 409, cleanup PATCH, and settle_ai_credit", async (t) => {
+  const id = randomUUID(), owner = randomUUID(), key = randomUUID(), worker = randomUUID();
+  Object.assign(process.env, {
+    AGENT_CALLBACK_SECRET: key,
+    SUPABASE_SECRET_KEY: "fixture",
+    NEXT_PUBLIC_SUPABASE_URL: "https://db.example.test",
+    AI_POLICY_JSON: JSON.stringify(policy),
+  });
+  const calls: string[] = [];
+  t.mock.method(globalThis, "fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+    const req = new Request(input, init);
+    const { pathname, searchParams } = new URL(req.url);
+    const name = pathname.split("/").at(-1);
+    calls.push(req.method + " " + name);
+    if (name === "attempts" && req.method === "GET")
+      return Response.json({ id, mode: "practice", owner_id: owner, worker_id: null, ended_at: null });
+    if (name === "admit_ai_provider")
+      // The real expiry path: admit_ai_provider returns {status:"invalid"} → admit() throws HttpError(409)
+      return Response.json({ status: "invalid" });
+    if (name === "attempts" && req.method === "PATCH") {
+      assert.equal(searchParams.get("id"), "eq." + id);
+      assert.equal(searchParams.get("owner_id"), "eq." + owner);
+      assert.equal(searchParams.get("worker_id"), "is.null");
+      assert.equal(searchParams.get("ended_at"), "is.null");
+      assert.ok((await req.json()).ended_at, "PATCH body must set ended_at");
+      return Response.json([{ id }]);
+    }
+    if (name === "settle_ai_credit") {
+      assert.deepEqual(await req.json(), { p_id: id, p_consume: false });
+      return Response.json(true);
+    }
+    throw Error("unexpected call: " + req.method + " " + name);
+  });
+  const response = await POST(
+    new Request("https://example.test/api/internal/voice/" + id, {
+      method: "POST",
+      headers: { Authorization: "Bearer " + key, "x-worker-id": worker },
+      body: JSON.stringify({ action: "open", provider: "openai", model }),
+    }),
+    { params: Promise.resolve({ id }) },
+  );
+  assert.equal(response.status, 409);
   assert.deepEqual(calls, [
     "GET attempts",
     "POST admit_ai_provider",

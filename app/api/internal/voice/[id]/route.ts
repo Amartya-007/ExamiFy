@@ -82,10 +82,12 @@ export function POST(req: Request, ctx: Context) {
     // Assign a worker to an active voice session.
     if (cmd.action === "open") {
       if (session.ended_at) throw new HttpError(409, "Session finished.");
+      let fromAdmit = false;
       try {
         const policy = activeAiPolicy();
         const voice = policy.providers[cmd.provider]?.voice;
         if (!voice || voice.model !== cmd.model) throw unavailable();
+        fromAdmit = true;
         const job = await admit(
           policy,
           { owner: session.owner_id, credit: session.id },
@@ -95,6 +97,7 @@ export function POST(req: Request, ctx: Context) {
           cmd.model,
           voice.minute * 30,
         );
+        fromAdmit = false;
         if (!job) throw unavailable();
         return {
           ...job,
@@ -102,6 +105,14 @@ export function POST(req: Request, ctx: Context) {
           maxInputBytes: policy.maxInputBytes,
         };
       } catch (error) {
+        // Distinguish credit-expiry 409s (from admit) from session-state 409s (from route checks).
+        const errorCategory = (error instanceof HttpError && error.status === 503)
+          ? "ai_unavailable"
+          : (error instanceof HttpError && error.status === 409 && fromAdmit)
+            ? "credit_expired"
+            : (error instanceof HttpError && error.status === 409)
+              ? "conflict"
+              : "unknown";
         console.error(JSON.stringify({
           timestamp: new Date().toISOString(),
           severity: "error",
@@ -110,11 +121,7 @@ export function POST(req: Request, ctx: Context) {
           event: "voice.open.failed",
           attemptId: session.id,
           action: "open",
-          errorCategory: (error instanceof HttpError && error.status === 503)
-            ? "ai_unavailable"
-            : (error instanceof HttpError && error.status === 409)
-              ? "conflict"
-              : "unknown",
+          errorCategory,
           retryable: false,
         }));
         // open_voice_job requires ended_at IS NULL. Only the winner of this
