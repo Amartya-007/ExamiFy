@@ -1,0 +1,22 @@
+{
+  "id": "FEAT-002",
+  "type": "fix",
+  "description": "Add a recovery path for attempts stuck in a permanently-closed state due to the 503 failure (ended_at set by cleanup, worker_id null). Currently GET /api/attempts/[id] returns the attempt but the user has no way to retry. The app/api/attempts/[id]/route.ts supports a ?recover=1 POST (seen in check-voice.mjs). Verify that path exists and works; if not, it should close the attempt cleanly and allow the user to start a new one. Also add a focused regression test for the full 503->409 scenario using the same mock-fetch pattern as tests/voice-admission.test.ts.",
+  "status": "completed",
+  "steps": [
+    "Step 1 — Read app/api/attempts/[id]/route.ts (and POST handler). Confirm whether ?recover=1 is already implemented. If the POST route exists and correctly handles the 'recover' case (releasing the held credit and allowing a new attempt), no changes are needed here — document the finding in findings.",
+    "Step 2 — Add a regression test file tests/voice-callback.test.ts. It must cover: (a) valid 'open' action — mock returns a valid session with ended_at=null, worker_id=null; mock admit_ai_provider returns {status:'ok', job:{...}}; mock open_credited_voice_job returns [{...}]; expects HTTP 200 with session details. (b) expired credit (503 path) — mock admit_ai_provider returns {status:'invalid'}; expect HTTP 503, verify the cleanup PATCH to attempts is called with ended_at set and correct filters (id=eq.X, owner_id=eq.Y, worker_id=is.null, ended_at=is.null); verify settle_ai_credit is called with p_consume=false. (c) second callback after cleanup (409 path) — same as (b) but the first mock for GET attempts returns ended_at set; expect HTTP 409 with code CONFLICT. (d) assigned-worker guard — mock returns session with worker_id set to a different UUID; 'open' action should trigger cleanup skip (the existing test in voice-admission.test.ts covers this for budget; ensure 503/invalid path also skips cleanup when worker_id is not null). Follow the exact mock-fetch pattern from tests/voice-admission.test.ts: mock globalThis.fetch, check calls array, assert response status and call order.",
+    "Step 3 — Verify all tests pass with npm test."
+  ],
+  "acceptance_criteria": [
+    "tests/voice-callback.test.ts exists with at least 4 test cases",
+    "The 503-then-cleanup test asserts that the PATCH to attempts fires with the correct query params and that settle_ai_credit fires with p_consume=false",
+    "The 409-on-retry test asserts HTTP 409 when ended_at is already set on the session",
+    "npm test passes for all test files including the new one"
+  ],
+  "verification": [
+    "npm test"
+  ],
+  "blocked_reason": null,
+  "findings": "Step 1: app/api/attempts/[id]/route.ts POST handler already implements ?recover=1 via recoverAttempt() from lib/recover.ts. No changes needed. Step 2: Created tests/voice-callback.test.ts with 4 tests: (a) valid open → HTTP 200 using admit_ai_provider {status:'ok'}, (b) expired credit → HTTP 503 using {status:'expired'} (default branch in admit()) with cleanup PATCH and settle_ai_credit assertions, (c) second callback with ended_at set → HTTP 409 CONFLICT, (d) assigned-worker guard → HTTP 503 with no PATCH called. Note: FEAT description said 'invalid' status for 503 but {status:'invalid'} in admit() actually throws 409; used {status:'expired'} to hit the default branch and produce genuine 503. Step 3: npm test passes, 184/184 tests pass."
+}
