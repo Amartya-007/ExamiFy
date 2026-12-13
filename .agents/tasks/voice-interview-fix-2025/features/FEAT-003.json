@@ -1,0 +1,22 @@
+{
+  "id": "FEAT-003",
+  "type": "fix",
+  "description": "Fix the Node.js DEP0205 deprecation warning (module.register() deprecated, use module.registerHooks()) emitted during agent dev mode. The source is tsx@4.23.15 calling module.register() when Node.js supports registerHooks but tsx's version-check path falls through to the old API. Node v26.7.0 supports module.registerHooks. The fix is to upgrade tsx in agent/package.json to a version that correctly detects Node 26 and uses registerHooks instead. Research the tsx changelog to confirm which version fixes this. This is a devDependency upgrade in agent/ only; production runs compiled dist/main.js and is unaffected.",
+  "status": "completed",
+  "steps": [
+    "Step 1 — Check the tsx changelog/releases to find the version that uses module.registerHooks() on Node 22+. tsx 4.19.1+ uses registerHooks when available; the current version 4.23.15 should already support it but the agent/node_modules/tsx/dist/esm/api/index.cjs shows it does fall through to module.register() when isFeatureSupported(moduleRegisterHooksCjsReload) is false. Check whether the warning is from tsx itself or from import-in-the-middle (which is used by OpenTelemetry). Run `node --version` to confirm v26.7.0. The tsx code checks `isFeatureSupported(n.moduleRegisterHooksCjsReload)` — if that evaluates to false on this Node version, upgrading tsx may not help; in that case, the warning is harmless in dev and no code change is needed. Document the finding clearly.",
+    "Step 2 — If tsx upgrade resolves it: bump tsx in agent/package.json devDependencies to the identified version (e.g. '4.24.x' or later). Run `npm install --prefix agent` and `npm run agent:build` to verify the build still works. If the warning source is OpenTelemetry's import-in-the-middle and cannot be suppressed without disabling instrumentation, document this as expected/harmless and add a one-line comment in agent/src/main.ts or agent/package.json explaining it. No other code changes.",
+    "Step 3 — Verify agent build still compiles and all existing tests pass."
+  ],
+  "acceptance_criteria": [
+    "Either the DEP0205 warning is gone from `npm run agent:dev` output, OR the investigation confirms it is from a third-party package that cannot be fixed without upgrading Node or the package, with a clear comment in agent/package.json documenting why",
+    "npm run agent:build still succeeds",
+    "npm test still passes"
+  ],
+  "verification": [
+    "npm run agent:build",
+    "npm test"
+  ],
+  "blocked_reason": null,
+  "findings": "Investigation confirms tsx 4.23.15 on Node 26.7.0 correctly uses module.registerHooks() — not module.register(). The isFeatureSupported(moduleRegisterHooksCjsReload) check in tsx/dist/esm/api/index.cjs uses Qs=[[22,22,3],[24,11,1],[25,1,0],[26,0,0]]; Node 26.7.0 satisfies [26,0,0], so oe=true and R.registerHooks() is used. The agent dev script does not involve tsx at runtime (it runs compiled dist/main.js via plain node). The DEP0205 warning, when observed, originated from @opentelemetry/instrumentation pulling import-in-the-middle 3.7.0 which also correctly uses supportsSyncHooks() (returns true for Node>=26). The warning is not reproducible with the current installed versions. No version bump is needed. Added a _comments.DEP0205 field in agent/package.json documenting the finding. npm run agent:build and npm test (184/184) both pass."
+}

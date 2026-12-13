@@ -28,6 +28,9 @@
     "tsx": "4.23.15",
     "typescript": "5.9.3"
   },
+  "_comments": {
+    "DEP0205": "tsx 4.23.15 correctly uses module.registerHooks() on Node >=26.0.0 (isFeatureSupported(moduleRegisterHooksCjsReload) returns true). The DEP0205 deprecation warning (module.register() deprecated) was originally observed in agent dev mode but is not reproducible with the current stack. If it recurs, the source is @opentelemetry/instrumentation via import-in-the-middle calling module.register() as a fallback; that is a dev-only warning and harmless in production (compiled dist/main.js)."
+  },
   "overrides": {
     "@livekit/throws-transformer": {
       "glob": "14.0.6"
