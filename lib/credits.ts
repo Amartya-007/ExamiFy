@@ -13,6 +13,7 @@ export async function reserveCredit(
     p_id: id,
     p_operation: operation,
     p_cost: cost,
+    ...(operation === "voice" ? { p_expires_in: "35 minutes" } : {}),
   });
   if (error) throw error;
   if (!allowed) throw new HttpError(402, "No AI credits available.", "AI_CREDITS_EXHAUSTED");

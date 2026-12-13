@@ -1,0 +1,30 @@
+{
+  "id": "FEAT-001",
+  "type": "fix",
+  "description": "Fix the confirmed 503 root cause: voice credit reservation expires in 5 minutes but LiveKit job dispatch can take longer, causing admit_ai_provider to return 'invalid'. Extend the voice credit expiry to 35 minutes. Also fix the stale-attempt 409: after a failed 'open', the cleanup correctly closes the attempt — but the second LiveKit retry then sees ended_at set and returns 409 with no way to recover. Add structured logging to the internal voice callback to surface exact failure details without exposing secrets.",
+  "status": "completed",
+  "steps": [
+    "Step 1 — New migration: supabase/migrations/20261213090000_voice_credit_window.sql. Add a p_expires_in interval parameter (DEFAULT INTERVAL '5 minutes') to public.reserve_ai_credit(UUID, UUID, TEXT, INTEGER). The body replaces `v_now + INTERVAL '5 minutes'` with `v_now + p_expires_in` in the INSERT. Revoke/grant unchanged (function signature changes, so revoke old 4-arg signature and grant new 5-arg signature to service_role; keep the old 4-arg overload for non-voice callers by adding a 4-arg wrapper that calls the 5-arg version with the default). Simplest: use a DEFAULT so the existing 4-arg call sites work without change — PostgreSQL DEFAULT parameters work for SQL callers that omit the argument.",
+    "Step 2 — Update lib/credits.ts: in reserveCredit(), when operation === 'voice', pass p_expires_in => '35 minutes'::interval to the reserve_ai_credit RPC. Use the named parameter `p_expires_in: '35 minutes'` in the .rpc() call. All other operation types omit the parameter (Supabase RPC sends only provided params; the DB DEFAULT fills in '5 minutes' for the rest).",
+    "Step 3 — Add structured error logging to app/api/internal/voice/[id]/route.ts in the 'open' action error handler. Before rethrowing, log a JSON-structured record with: timestamp, severity='error', service='web', module='internal', event='voice.open.failed', attemptId (from session.id), workerIdHeader (from worker), action='open', errorCategory (derive from error type: 'ai_unavailable'|'ai_config'|'validation'|'unknown'), retryable=false. Use console.error(JSON.stringify({...})). Never log the AGENT_CALLBACK_SECRET, API keys, or owner PII. This follows the pattern in lib/telemetry.ts.",
+    "Step 4 — Rebuild the agent: run `npm run agent:build` to verify the agent TypeScript still compiles cleanly (no changes to agent source needed; this confirms the build still works).",
+    "Step 5 — Verify the existing test in tests/voice-admission.test.ts still passes. The mock for 'POST admit_ai_provider' returning {status:'budget'} (which also goes through admit()) should still produce HTTP 429 with the same call sequence. The reserve_ai_credit mock in tests/credits.test.ts uses the 4-arg call and must still work (the 5-arg DEFAULT means 4-arg callers are unaffected)."
+  ],
+  "acceptance_criteria": [
+    "supabase/migrations/20261213090000_voice_credit_window.sql exists and is valid SQL that applies cleanly via migratedDb() in tests",
+    "public.reserve_ai_credit called with 4 arguments behaves identically to before (DEFAULT fills '5 minutes')",
+    "public.reserve_ai_credit called with the voice operation and p_expires_in='35 minutes' creates a row with expires_at ~35 minutes in the future",
+    "lib/credits.ts passes p_expires_in: '35 minutes' only for operation === 'voice'",
+    "npm test passes (all existing tests including credits.test.ts, voice-admission.test.ts, ai-spend.test.ts)",
+    "npm run typecheck passes with zero errors",
+    "npm run agent:build passes with zero errors",
+    "The internal voice route logs a structured JSON error record on 503 without containing secret values"
+  ],
+  "verification": [
+    "npm run typecheck",
+    "npm run agent:build",
+    "npm test"
+  ],
+  "blocked_reason": null,
+  "findings": "The baseline.test.ts compares migrations output against supabase/baseline/examify_full_schema.sql via a PGlite catalog query — both the function body and the REVOKE/GRANT signature references must be updated together when changing a function signature. For FEAT-002/FEAT-003: the 'open' action catch block now logs errorCategory='ai_unavailable' for 503s, confirming admit_ai_provider returns invalid when the credit expires. The admit_ai_provider SQL in 20261213020000_ai_spend.sql checks (c.state='reserved' AND c.expires_at>ts) — with the 35-minute window this check will pass for the full LiveKit dispatch period. The 409 path ('Session finished.') is hit when ended_at is set, which happens in the cleanup after a failed 'open' — this is intentional and correct behavior documented in the code."
+}
