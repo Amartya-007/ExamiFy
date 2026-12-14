@@ -122,8 +122,8 @@ flowchart LR
 ### 1. Clone and copy environment templates
 
 ```powershell
-git clone <repo-url>
-cd examify
+git clone https://github.com/Amartya-007/ExamiFy.git
+cd ExamiFy
 
 Copy-Item .env.example .env.local
 Copy-Item agent/.env.example agent/.env.local
