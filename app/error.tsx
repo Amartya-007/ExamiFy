@@ -1,20 +1,15 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
 import { AlertTriangle, RotateCcw } from "lucide-react";
 import { Button } from "@/components/ui/button";
 
-export default function Error({
-  error,
-  reset,
-}: {
-  error: Error & { digest?: string };
-  reset: () => void;
-}) {
+export default function ErrorPage({ retry }: { retry: () => void }) {
+  const heading = useRef<HTMLHeadingElement>(null);
   useEffect(() => {
-    console.error(error);
-  }, [error]);
+    heading.current?.focus();
+  }, []);
   return (
     <div
       className="flex min-h-[70dvh] flex-col items-center justify-center px-6 text-center"
@@ -23,17 +18,21 @@ export default function Error({
       <span className="grid size-12 place-items-center rounded-2xl bg-destructive-soft text-destructive">
         <AlertTriangle className="size-5" />
       </span>
-      <h1 className="mt-6 text-2xl font-semibold tracking-[-0.02em]">Something went wrong</h1>
+      <h1 ref={heading} tabIndex={-1} className="mt-6 type-page">
+        This page is temporarily unavailable
+      </h1>
       <p className="mt-2 max-w-sm text-[15px] text-muted-foreground">
-        It&apos;s on our side. Try again, and if it keeps happening, come back in a few minutes.
+        Try loading the page again. If the problem continues, contact support.
       </p>
-      {error.digest && <p className="num mt-3 text-xs text-muted-foreground">Ref {error.digest}</p>}
-      <div className="mt-8 flex gap-2">
-        <Button onClick={reset}>
+      <div className="mt-8 flex flex-wrap justify-center gap-2">
+        <Button type="button" onClick={() => retry()}>
           <RotateCcw /> Try again
         </Button>
         <Button asChild variant="outline">
-          <Link href="/dashboard">Dashboard</Link>
+          <Link href="/">Back to home</Link>
+        </Button>
+        <Button asChild variant="outline">
+          <Link href="/contact">Contact support</Link>
         </Button>
       </div>
     </div>
