@@ -67,7 +67,9 @@ Project invariants, security boundaries, explicit user scope and verified versio
    node_modules/.bin/supabase migration repair --remote --status applied <version>
    ```
 
-4. **Run `npm run db:verify` after any migration push** to confirm critical functions, tables, columns and constraints are present.
+4. **`npm run db:push:dry` is advisory only — it bypasses preflight.** Use it to preview what `db push` would apply, but never treat a clean dry-run as a substitute for running `db:preflight` first. Always run `npm run db:preflight` before any actual push.
+
+5. **Run `npm run db:verify` after any migration push** to confirm critical functions, tables, columns and constraints are present.
 
 5. **Never apply DDL via the Supabase dashboard without immediately running `supabase migration repair`** to record it. Dashboard-applied DDL that is not recorded in `schema_migrations` will be replayed on the next `db push`, causing errors.
 

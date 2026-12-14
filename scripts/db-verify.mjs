@@ -69,7 +69,7 @@ async function main() {
     await check(
       `function ${fn} exists`,
       `SELECT count(*)::int AS n FROM pg_proc WHERE proname='${fn}';`,
-      (out) => !out.includes(" 0 ") && out.includes("│"),
+      (out) => /[│|]\s*[1-9]\d*\s*[│|]/.test(out),
     );
   }
 
@@ -139,7 +139,7 @@ async function main() {
     await check(
       `function ${fn} exists`,
       `SELECT count(*)::int AS n FROM pg_proc WHERE proname='${fn}';`,
-      (out) => !out.includes(" 0 ") && out.includes("│"),
+      (out) => /[│|]\s*[1-9]\d*\s*[│|]/.test(out),
     );
   }
 
@@ -148,7 +148,7 @@ async function main() {
     await check(
       `function ${fn} exists`,
       `SELECT count(*)::int AS n FROM pg_proc WHERE proname='${fn}';`,
-      (out) => !out.includes(" 0 ") && out.includes("│"),
+      (out) => /[│|]\s*[1-9]\d*\s*[│|]/.test(out),
     );
   }
 

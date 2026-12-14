@@ -73,20 +73,20 @@ async function main() {
     process.exit(1);
   }
 
-  // Parse applied versions from migration list output
-  // Format: columns with version, local, remote, time
+  // Parse applied versions from migration list output.
+  // The CLI renders a Unicode table: │ <version> │ <local> │ <remote> │ ...
+  // A migration is applied remotely when cols[3] contains a date string (20\d{12})
+  // or a checkmark (✓). Treat any other non-empty value as unapplied to avoid
+  // misclassifying error text as "applied".
   const appliedVersions = new Set();
+  const REMOTE_APPLIED = /20\d{12}|✓|applied/i;
   for (const line of listOut.split("\n")) {
-    const match = line.match(/│\s+(\d{14})\s+│/);
-    if (match) {
-      // Check if the remote column shows a checkmark or timestamp (applied)
-      if (line.includes("20") && !line.includes("pending") && line.split("│").length >= 4) {
-        const cols = line.split("│").map((s) => s.trim());
-        // cols[1]=version, cols[2]=local, cols[3]=remote
-        if (cols[3] && cols[3].length > 0 && cols[3] !== "") {
-          appliedVersions.add(cols[1]);
-        }
-      }
+    const versionMatch = line.match(/│\s*(\d{14})\s*│/);
+    if (!versionMatch) continue;
+    const cols = line.split("│").map((s) => s.trim());
+    // cols[0]="", cols[1]=version, cols[2]=local, cols[3]=remote
+    if (cols.length >= 4 && REMOTE_APPLIED.test(cols[3])) {
+      appliedVersions.add(versionMatch[1]);
     }
   }
 
@@ -139,7 +139,9 @@ async function main() {
       if (!tname) continue;
       const checkSql = `SELECT EXISTS(SELECT 1 FROM pg_tables WHERE schemaname='${schema.replace(/'/g, "''")}' AND tablename='${tname.replace(/'/g, "''")}') AS exists;`;
       const result = await query(checkSql);
-      if (result && result.includes("f")) {
+      // Use a strict pattern: the CLI renders booleans as " f " (space-padded) in a table cell.
+      // Match only a cell-bounded false value to avoid false positives from error messages.
+      if (result && /[│|]\s*f\s*[│|]/.test(result)) {
         console.error(`\nDEPENDENCY ISSUE in ${file}:`);
         console.error(`  Table ${tableRef} does not exist in production`);
         dependencyIssues++;
