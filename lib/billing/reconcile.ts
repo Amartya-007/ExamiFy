@@ -10,7 +10,7 @@ import {
   type RzpRefund,
   type RzpSubscription,
 } from "./server";
-import { recordFailedPayment, settlePayment, syncSubscription } from "./settle";
+import { isUnrelatedPayment, recordFailedPayment, settlePayment, syncSubscription } from "./settle";
 export type ReconcileProgress = {
   from: number;
   to: number;
@@ -68,7 +68,10 @@ export async function reconcile(
     return false;
   };
   const fail = (what: string, e: unknown) => {
-    s.errors.push(`${what}: ${e instanceof Error ? e.message : "failed"}`.slice(0, 200));
+    // Only fixed phase labels reach the persisted summary or the admin response.
+    const label = `${what}: ${e instanceof Error ? "request failed" : "failed"}`;
+    if (s.errors.includes(label)) return;
+    s.errors.push(label);
     console.error("Reconcile step failed", what);
   };
   const now = Math.floor(Date.now() / 1000);
@@ -81,10 +84,13 @@ export async function reconcile(
         refunds: 0,
       };
   const { from, to } = progress;
-  await db
+  const { error: cleanupError } = await db
     .from("webhook_events")
     .delete()
+    .not("processed_at", "is", null)
+    .is("error", null)
     .lt("received_at", new Date(Date.now() - 90 * DAY).toISOString());
+  if (cleanupError) fail("event cleanup", cleanupError);
   // A failing phase is logged and the others still run.
   const phase = async (name: string, run: () => Promise<void>) => {
     const now = Date.now();
@@ -138,10 +144,11 @@ export async function reconcile(
                   s.creditsGranted++;
                   if (previous === "captured") s.creditsRepaired++;
                 }
-              } else if (!["not_a_charge", "not_ours"].includes(result.reason)) {
+              } else if (!isUnrelatedPayment(result.reason)) {
                 s.paymentsUnmatched++;
                 if (result.reason === "account_deleted")
                   fail("unmatched legacy deleted-account payment", null);
+                else fail("payment mismatch", null);
               }
             } catch (error) {
               if (!time()) return;

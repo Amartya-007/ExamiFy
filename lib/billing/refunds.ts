@@ -1,7 +1,7 @@
 import { HttpError } from "../http";
 import { privilegedDb } from "../db";
 import { razorpay, type RzpPayment, type RzpRefund } from "./server";
-import { settlePayment } from "./settle";
+import { isUnrelatedPayment, settlePayment } from "./settle";
 /**
  * Records a Razorpay refund (created, processed or failed) against its payment. Safe to repeat and
  * to receive out of order: a processed refund is never downgraded, and a refund that arrives before
@@ -34,12 +34,18 @@ export async function applyRefund(refund: RzpRefund): Promise<"recorded" | "refu
     );
     if (payment.id !== refund.payment_id)
       throw new HttpError(503, "Could not confirm the refunded payment.");
-    if (!(await settlePayment(payment, { recordRefunded: true })).settled) return "ignored";
+    if (payment.status !== "captured" && payment.status !== "refunded")
+      throw new HttpError(503, "The refunded payment is not yet confirmed.");
+    const settlement = await settlePayment(payment, { recordRefunded: true });
+    if (!settlement.settled) {
+      if (isUnrelatedPayment(settlement.reason)) return "ignored";
+      throw new HttpError(400, "The refunded payment does not match the purchase.");
+    }
     result = await run();
   }
-  return result === "unknown_payment" ||
-    result === "uncaptured_payment" ||
-    result === "refund_mismatch"
-    ? "ignored"
-    : result;
+  if (result === "refund_mismatch")
+    throw new HttpError(400, "The refund conflicts with the recorded payment.");
+  if (result !== "recorded" && result !== "refunded")
+    throw new HttpError(503, "The refund could not yet be recorded.");
+  return result;
 }

@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { privilegedDb } from "../db";
 import { reconcile } from "./reconcile";
@@ -16,8 +17,10 @@ const progressSchema = z
 /** A single serialized reconciliation runner shared by the cron and admin endpoints. */
 export async function runReconciliation(days: number) {
   const db = privilegedDb();
-  const { data: locked, error: lockError } = await db.rpc("try_lock_job", {
+  const token = randomUUID();
+  const { data: locked, error: lockError } = await db.rpc("claim_billing_job", {
     p_name: JOB,
+    p_token: token,
     p_seconds: 300,
   });
   if (lockError) throw lockError;
@@ -39,6 +42,7 @@ export async function runReconciliation(days: number) {
       .eq("job", JOB)
       .eq("summary->>days", String(days))
       .order("started_at", { ascending: false })
+      .order("id", { ascending: false })
       .limit(1)
       .maybeSingle();
     if (progressError) throw progressError;
@@ -62,12 +66,15 @@ export async function runReconciliation(days: number) {
         .update({
           finished_at: new Date().toISOString(),
           ok: false,
-          error: error instanceof Error ? error.message.slice(0, 500) : "failed",
+          error: "reconciliation_failed",
         })
         .eq("id", runId);
     }
     throw error;
   } finally {
-    await db.from("billing_jobs").update({ locked_until: "-infinity" }).eq("name", JOB);
+    const { error } = await db.from("billing_jobs")
+      .update({ locked_until: "-infinity", lease_token: null })
+      .eq("name", JOB).eq("lease_token", token);
+    if (error) console.error("Reconciliation lock release failed. The lease will expire.");
   }
 }

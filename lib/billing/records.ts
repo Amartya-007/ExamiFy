@@ -88,13 +88,20 @@ export async function ledgerFor(userId: string): Promise<CreditTxn[]> {
   }));
 }
 
-export async function paymentsFor(userId: string, limit = 100): Promise<PaymentRecord[]> {
-  const { data, error } = await privilegedDb()
+export async function paymentsFor(
+  userId: string,
+  limit = 100,
+  after?: string | null,
+): Promise<PaymentRecord[]> {
+  const query = privilegedDb()
     .from("payments")
     .select("*")
     .eq("owner_id", userId)
     .order("created_at", { ascending: false })
+    .order("id", { ascending: false })
     .limit(limit);
+  if (after) query.or(after);
+  const { data, error } = await query;
   if (error) throw error;
   return (data as PaymentRow[]).map(toPayment);
 }
@@ -110,14 +117,23 @@ type SubscriptionRow = {
   created_at: string;
 };
 /** Every subscription the user has started paying for, newest first. Unpaid checkouts are not listed. */
-export async function subscriptionsFor(userId: string): Promise<SubscriptionRecord[]> {
-  const { data, error } = await privilegedDb()
+export async function subscriptionsFor(
+  userId: string,
+  limit = 50,
+  after?: string | null,
+): Promise<SubscriptionRecord[]> {
+  const query = privilegedDb()
     .from("subscriptions")
-    .select("id, product_id, currency, status, cancel_scheduled, current_end, created_at, admin_cancel_token")
+    .select(
+      "id, product_id, currency, status, cancel_scheduled, current_end, created_at, admin_cancel_token",
+    )
     .eq("owner_id", userId)
     .not("status", "in", "(creating,created)")
     .order("created_at", { ascending: false })
-    .limit(50);
+    .order("id", { ascending: false })
+    .limit(limit);
+  if (after) query.or(after);
+  const { data, error } = await query;
   if (error) throw error;
   return (data as SubscriptionRow[]).map((r) => ({
     id: r.id,

@@ -27,6 +27,12 @@ import {
 export type Settlement =
   | { settled: true; ownerId: string | null; credited: boolean; authorization?: true }
   | { settled: false; reason: string };
+
+// Only these outcomes can be acknowledged without a settlement or operator review.
+export function isUnrelatedPayment(reason: string) {
+  return reason === "not_ours" || reason === "not_a_charge";
+}
+
 type Expect = {
   ownerId?: string;
   orderId?: string;

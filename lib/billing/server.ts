@@ -1,3 +1,4 @@
+import { operations, paymentDelay } from "../operations";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { privilegedDb } from "../db";
@@ -110,8 +111,10 @@ export function razorpayPlanId(envName: string, currency: Currency) {
 
 export const addInterval = (from: Date, interval: "month" | "year" | null) => {
   const d = new Date(from);
-  if (interval === "year") d.setUTCFullYear(d.getUTCFullYear() + 1);
-  else d.setUTCMonth(d.getUTCMonth() + 1);
+  // The provider's current_end wins. For a missing period, clamp Jan 31 and leap
+  // days to the target month's last day instead of overflowing into the next month.
+  d.setUTCMonth(d.getUTCMonth() + (interval === "year" ? 13 : 2), 0);
+  d.setUTCDate(Math.min(d.getUTCDate(), from.getUTCDate()));
   return d;
 };
 
@@ -134,12 +137,13 @@ export async function razorpay<T>(
     `${required("RAZORPAY_KEY_ID")}:${required("RAZORPAY_KEY_SECRET")}`,
   ).toString("base64");
   const method = init?.method ?? "GET";
-  const attempts = method === "GET" ? 3 : 1;
+  const attempts = method === "GET" ? 1 + operations.PAYMENT_RETRY_LIMIT : 1;
   const deadline = razorpayDeadline.getStore() ?? Infinity;
   for (let attempt = 1; ; attempt++) {
     const remaining = deadline - Date.now();
     if (remaining <= 0) throw new HttpError(503, "Payment provider time budget exceeded.");
     let status = 0;
+    let retryAfter: string | null = null;
     try {
       const res = await fetch(`https://api.razorpay.com/v1${path}`, {
         method,
@@ -148,16 +152,19 @@ export async function razorpay<T>(
           "Content-Type": "application/json",
         },
         body: init?.body === undefined ? undefined : JSON.stringify(init.body),
-        signal: AbortSignal.timeout(Math.min(20000, remaining)),
+        redirect: "error",
+        signal: AbortSignal.timeout(Math.min(operations.PAYMENT_TIMEOUT_MS, remaining)),
       });
       if (res.ok) return (await res.json()) as T;
       status = res.status;
+      retryAfter = res.headers.get('retry-after');
+      await res.body?.cancel().catch(()=>{});
     } catch {
       status = 0; // network failure or timeout
     }
     const temporary = status === 0 || status === 408 || status === 429 || status >= 500;
-    const retryDelay = 300 * 2 ** (attempt - 1);
-    if (temporary && attempt < attempts && Date.now() + retryDelay < deadline) {
+    const retryDelay = paymentDelay(attempt,retryAfter);
+    if (temporary && attempt < attempts && retryDelay <= operations.PAYMENT_TIMEOUT_MS && Date.now() + retryDelay < deadline) {
       await sleep(retryDelay);
       continue;
     }

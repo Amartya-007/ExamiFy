@@ -121,8 +121,16 @@ export function localCurrency(): Currency {
     return "INR";
   }
 }
+/** Public mailbox for support requests and payment receipts. */
+export function supportEmail() {
+  const configured = process.env.NEXT_PUBLIC_BILLING_SUPPORT_EMAIL?.trim();
+  return configured && /^[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}$/i.test(configured)
+    ? configured
+    : "examify@zohomail.in";
+}
+
 /** Business details printed on receipts. A copy is stored with each payment's receipt snapshot. */
-export function receiptBusiness(): { name: string; support_email?: string; website_url?: string } {
+export function receiptBusiness(): { name: string; support_email: string; website_url?: string } {
   const configuredWebsite =
     process.env.NEXT_PUBLIC_SITE_URL?.trim() || "https://examify-omil.vercel.app";
   let website: string | null = null;
@@ -132,10 +140,9 @@ export function receiptBusiness(): { name: string; support_email?: string; websi
   } catch {
     // An invalid optional display URL is omitted from the receipt.
   }
-  const email = process.env.NEXT_PUBLIC_BILLING_SUPPORT_EMAIL?.trim();
   return {
     name: "Examify",
-    ...(email && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) ? { support_email: email } : {}),
+    support_email: supportEmail(),
     ...(website ? { website_url: website } : {}),
   };
 }
