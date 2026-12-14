@@ -117,7 +117,7 @@ function Profile({ user }: { user: User }) {
 
   const onFile = async (f?: File) => {
     if (!f) return;
-    if (!f.type.startsWith("image/"))
+    if (!["image/jpeg", "image/png", "image/webp"].includes(f.type))
       return toast.error("Choose an image file (JPG, PNG or WebP).");
     if (f.size > 8 * 1024 * 1024)
       return toast.error("That image is over 8 MB. Choose a smaller one.");
@@ -170,7 +170,7 @@ function Profile({ user }: { user: User }) {
           <input
             ref={file}
             type="file"
-            accept="image/*"
+            accept="image/jpeg,image/png,image/webp"
             className="sr-only"
             onChange={(e) => onFile(e.target.files?.[0])}
             aria-label="Upload photo"
@@ -424,6 +424,12 @@ function Security({ providers }: { providers: string[] }) {
 
   return (
     <div className="flex flex-col gap-6">
+        <Section title="Two-step verification" description="Add an authenticator app or manage your existing sign-in protection.">
+          <Button asChild variant="outline"><a href="/auth/mfa">Manage authenticator</a></Button>
+        </Section>
+        <Section title="Download your data" description="Save a private JSON copy of your profile, preferences, interviews, attempts, feedback and billing history. Store this file securely.">
+          <Button asChild variant="outline"><a download href="/api/settings/export">Download my data</a></Button>
+        </Section>
       <Section
         title="Password"
         description={
@@ -479,7 +485,7 @@ function Security({ providers }: { providers: string[] }) {
       </Section>
 
       <section className="rounded-[28px] border border-destructive/30 bg-card p-6 sm:p-8">
-        <h2 className="text-lg font-semibold text-destructive">Delete account</h2>
+          <h2 className="text-lg font-semibold text-destructive">Delete account</h2>
         <p className="mt-1 max-w-lg text-sm text-muted-foreground">
           Permanently deletes your profile, every interview you created and all your reports. This
           can&apos;t be undone.

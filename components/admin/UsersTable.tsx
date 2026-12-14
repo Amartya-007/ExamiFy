@@ -91,6 +91,8 @@ export default function UsersTable({
   const [refresh, setRefresh] = useState(0);
   const debounce = useRef<ReturnType<typeof setTimeout>>(undefined);
 
+  useEffect(() => () => clearTimeout(debounce.current), [sp]);
+
   const setParams = useCallback(
     (patch: Record<string, string | null>) => {
       const next = new URLSearchParams(sp.toString());
@@ -235,7 +237,8 @@ export default function UsersTable({
             onChange={(e) => {
               setSearch(e.target.value);
               clearTimeout(debounce.current);
-              debounce.current = setTimeout(() => setParams({ q: e.target.value }), 250);
+              const value = e.currentTarget.value;
+              debounce.current = setTimeout(() => setParams({ q: value }), 250);
             }}
             placeholder="Search name, email or ID"
             aria-label="Search users"

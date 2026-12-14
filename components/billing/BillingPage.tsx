@@ -28,6 +28,7 @@ import { useBilling } from "@/components/billing/BillingProvider";
 import { DownloadReceipt } from "@/components/billing/DownloadReceipt";
 import PlanPicker, { CurrencyToggle, type Selection } from "@/components/billing/PlanPicker";
 import PageHeader from "@/components/app/PageHeader";
+import RazorpayPaymentButton from "@/components/billing/RazorpayPaymentButton";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -234,7 +235,11 @@ export default function BillingPage() {
           <CurrencyToggle value={currency} onChange={setCurrency} />
         </div>
         <PlanPicker currency={currency} selected={selected} onSelect={setSelected} />
-        <div className="mt-6 flex justify-end">
+        <div className="mt-6 flex flex-wrap items-center justify-between gap-4">
+          <div className="flex flex-col gap-1">
+            <p className="text-xs font-medium text-muted-foreground">Quick pay</p>
+            <RazorpayPaymentButton />
+          </div>
           <Button
             variant="brand"
             size="lg"

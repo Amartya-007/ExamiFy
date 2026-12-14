@@ -5,6 +5,9 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import dayjs from "dayjs";
 import {
+  AlertCircle,
+  CreditCard,
+  X,
   ChevronLeft,
   ChevronRight,
   Download,
@@ -23,6 +26,9 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 
+type PaymentsResponse = Awaited<ReturnType<typeof adminPayments>>;
+type PaymentRecord = PaymentsResponse["rows"][number];
+
 const STATUSES = [
   ["all", "All"],
   ["captured", "Paid"],
@@ -39,55 +45,80 @@ export default function PaymentsTable({permissions}:{permissions:string[]}) {
   const router = useRouter();
   const pathname = usePathname();
   const sp = useSearchParams();
-  const status = sp.get("status") || "all";
+  const rawStatus = sp.get("status");
+  const status = STATUSES.find(([value]) => value === rawStatus)?.[0] ?? "all";
   const q = sp.get("q") || "";
-  const currency = (sp.get("currency") || "") as "INR" | "USD" | "";
+  const rawCurrency = sp.get("currency");
+  const currency = rawCurrency === "INR" || rawCurrency === "USD" ? rawCurrency : "";
   const from = sp.get("from") || "";
   const to = sp.get("to") || "";
-  const page = Number(sp.get("page") || 1);
-  const [data, setData] = useState<{
-    rows: PaymentRecord[];
-    total: number;
-    page: number;
-    pageSize: number;
-  } | null>(null);
+  const rawPage = Number(sp.get("page") || 1);
+  const page = Number.isSafeInteger(rawPage) && rawPage > 0 ? rawPage : 1;
+  const [result, setResult] = useState<{ key: string; data: PaymentsResponse | null; error: boolean } | null>(null);
+  const [revision, setRevision] = useState(0);
   const [reconciling, setReconciling] = useState(false);
   const [reconcileResult, setReconcileResult] = useState<string | null>(null);
+  const [exporting, setExporting] = useState(false);
+  const [exportError, setExportError] = useState(false);
   const [search, setSearch] = useState(q);
-  const debounce = useRef<ReturnType<typeof setTimeout>>(undefined);
-
-  const setParams = useCallback(
-    (patch: Record<string, string | null>) => {
-      const next = new URLSearchParams(sp.toString());
-      Object.entries(patch).forEach(([k, v]) =>
-        v === null || v === "" || v === "all" ? next.delete(k) : next.set(k, v),
-      );
-      if (!("page" in patch)) next.delete("page");
-      router.replace(`${pathname}?${next}`, { scroll: false });
-    },
-    [pathname, router, sp],
-  );
-
-  // A new query shows the loading state at once; a slower earlier response is ignored.
-  const queryKey = [status, q, currency, from, to, page].join("|");
-  const [shownKey, setShownKey] = useState(queryKey);
-  if (shownKey !== queryKey) {
-    setShownKey(queryKey);
-    setData(null);
+  const [previousQ, setPreviousQ] = useState(q);
+  const debounce = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const exportLock = useRef(false);
+  const reconcileLock = useRef(false);
+  const url = sp.toString();
+  const pendingUrl = useRef(url);
+  useEffect(() => { pendingUrl.current = url; }, [url]);
+  useEffect(() => () => clearTimeout(debounce.current), []);
+  if (previousQ !== q) {
+    setPreviousQ(q);
+    setSearch(q);
   }
+
+  const setParams = useCallback((patch: Record<string, string | null>) => {
+    const next = new URLSearchParams(pendingUrl.current);
+    Object.entries(patch).forEach(([k, v]) => {
+      if (v === null || v === "" || (k === "status" && v === "all")) next.delete(k);
+      else next.set(k, v);
+    });
+    if (!("page" in patch)) next.delete("page");
+    pendingUrl.current = next.toString();
+    router.replace(`${pathname}${next.size ? `?${next}` : ""}`, { scroll: false });
+  }, [pathname, router]);
+
+  const invalidDates = Boolean(from && to && from > to);
+  const queryKey = JSON.stringify([status, q, currency, from, to, page, revision]);
+  const current = result?.key === queryKey ? result : null;
+  const data = current?.data ?? null;
+  const loading = !current && !invalidDates;
+  const failed = current?.error ?? false;
+  const hasFilters = status !== "all" || !!(q || currency || from || to || search);
+  const refresh = () => setRevision((value) => value + 1);
+  const resetFilters = () => {
+    clearTimeout(debounce.current);
+    setSearch("");
+    setParams({ status: null, q: null, currency: null, from: null, to: null, page: null });
+  };
+
   useEffect(() => {
+    if (invalidDates) return;
     let active = true;
     adminPayments({ status, q, currency: currency || undefined, from, to, page })
-      .then((d) => active && setData(d))
-      .catch(() => active && setData({ rows: [], total: 0, page, pageSize: 15 }));
-    return () => {
-      active = false;
-    };
-  }, [status, q, currency, from, to, page]);
+      .then((data) => { if (active) setResult({ key: queryKey, data, error: false }); })
+      .catch(() => { if (active) setResult({ key: queryKey, data: null, error: true }); });
+    return () => { active = false; };
+  }, [status, q, currency, from, to, page, queryKey, invalidDates]);
 
-  const pages = data ? Math.max(1, Math.ceil(data.total / data.pageSize)) : 1;
+  const pages = data ? Math.max(1, Math.ceil(data.total / Math.max(1, data.pageSize))) : 1;
+  useEffect(() => {
+    if (data && page > pages) setParams({ page: String(pages) });
+  }, [data, page, pages, setParams]);
 
   const exportCsv = async () => {
+    if (exportLock.current || loading || invalidDates || !data?.total) return;
+    exportLock.current = true;
+    setExporting(true);
+    setExportError(false);
+    try {
     const rows = await allPaymentPages(adminPayments, {
       status,
       q,
@@ -142,8 +173,16 @@ export default function PaymentsTable({permissions}:{permissions:string[]}) {
         p.razorpaySubscriptionId,
       ]),
     );
+    } catch {
+      setExportError(true);
+    } finally {
+      exportLock.current = false;
+      setExporting(false);
+    }
   };
   const runReconciliation = async () => {
+    if (reconcileLock.current || !permissions.includes("billing.reconcile")) return;
+    reconcileLock.current = true;
     setReconciling(true);
     setReconcileResult(null);
     try {
@@ -155,14 +194,17 @@ export default function PaymentsTable({permissions}:{permissions:string[]}) {
     } catch (error) {
       setReconcileResult(error instanceof Error ? error.message : "Reconciliation failed.");
     } finally {
+      reconcileLock.current = false;
       setReconciling(false);
+      refresh();
     }
   };
 
   return (
-    <div className="flex flex-col gap-5">
+    <div className="flex min-w-0 flex-col gap-6">
       <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
         <div>
+          <div className="mb-2 flex items-center gap-2 text-xs font-medium text-muted-foreground"><CreditCard className="size-4" /> Billing / Transactions</div>
           <h1 className="type-page">Payments</h1>
           <p className="mt-1.5 text-[15px] text-muted-foreground">
             {data
@@ -175,8 +217,11 @@ export default function PaymentsTable({permissions}:{permissions:string[]}) {
             {reconciling ? <Loader2 className="animate-spin" /> : <RefreshCw />}
             Reconcile Razorpay
           </Button>}
-          <Button variant="outline" onClick={exportCsv} disabled={!data?.total}>
-            <Download /> Export CSV
+          <Button variant="outline" onClick={refresh} disabled={loading || invalidDates} aria-label="Refresh payments">
+            <RefreshCw className={cn(loading && "animate-spin motion-reduce:animate-none")} /> Refresh
+          </Button>
+          <Button onClick={exportCsv} disabled={!data?.total || exporting || loading}>
+            {exporting ? <Loader2 className="animate-spin motion-reduce:animate-none" /> : <Download />} {exporting ? "Exporting…" : "Export CSV"}
           </Button>
         </div>
       </div>
@@ -189,21 +234,21 @@ export default function PaymentsTable({permissions}:{permissions:string[]}) {
         </p>
       )}
 
-      <div className="flex flex-wrap items-end gap-3">
+      {exportError && <p role="alert" className="rounded-xl border border-destructive/30 bg-card p-3 text-sm text-destructive">CSV export failed. Please try again.</p>}
+      <div className="flex flex-wrap items-end gap-3 rounded-2xl border bg-card p-4 shadow-sm">
         <div
-          role="tablist"
+          role="group"
           aria-label="Status"
-          className="flex w-full flex-wrap gap-1 border-b pb-2"
+          className="flex w-full flex-wrap gap-1 rounded-xl bg-muted/50 p-1"
         >
           {STATUSES.map(([v, l]) => (
             <button
               key={v}
-              role="tab"
-              aria-selected={status === v}
+              aria-pressed={status === v}
               onClick={() => setParams({ status: v })}
               className={cn(
                 "h-9 shrink-0 cursor-pointer rounded-lg px-3 text-sm font-medium text-muted-foreground transition-colors hover:text-foreground",
-                status === v && "bg-accent text-foreground",
+                status === v && "bg-background text-foreground shadow-sm",
               )}
             >
               {l}
@@ -247,17 +292,22 @@ export default function PaymentsTable({permissions}:{permissions:string[]}) {
             onChange={(e) => {
               setSearch(e.target.value);
               clearTimeout(debounce.current);
-              debounce.current = setTimeout(() => setParams({ q: e.target.value }), 250);
+              const value = e.target.value;
+              debounce.current = setTimeout(() => setParams({ q: value.trim() }), 300);
             }}
             placeholder="Search user or Razorpay ID"
             aria-label="Search payments"
             className="h-10 pl-9 text-sm"
           />
         </div>
+        {hasFilters && <Button variant="outline" onClick={resetFilters}><X /> Clear filters</Button>}
       </div>
 
-      <div className="overflow-x-auto rounded-xl border bg-card">
-        <table className="w-full min-w-[36rem] text-sm">
+      {invalidDates && <p role="alert" className="text-sm text-destructive">The start date must be on or before the end date.</p>}
+      {failed && <div role="alert" className="flex items-center gap-3 rounded-xl border bg-card p-4 text-sm"><AlertCircle className="size-5 text-destructive" /><span className="flex-1">Unable to load payments.</span><Button variant="outline" onClick={refresh}>Try again</Button></div>}
+      {!invalidDates && !failed && <div aria-busy={loading} className="overflow-x-auto rounded-2xl border bg-card shadow-sm">
+        <div className="flex items-center justify-between border-b px-4 py-4"><h2 className="font-semibold">Transaction history</h2><span role="status" className="text-xs text-muted-foreground">{loading ? "Loading…" : `${data?.total.toLocaleString() ?? 0} results`}</span></div>
+        <table className="w-full min-w-[64rem] text-sm">
           <thead className="border-b bg-surface/60 text-left text-muted-foreground">
             <tr>
               <th scope="col" className="px-4 py-3 font-medium">
@@ -266,10 +316,10 @@ export default function PaymentsTable({permissions}:{permissions:string[]}) {
               <th scope="col" className="px-4 py-3 font-medium">
                 User
               </th>
-              <th scope="col" className="hidden px-4 py-3 font-medium md:table-cell">
+              <th scope="col" className="px-4 py-3 font-medium">
                 Product
               </th>
-              <th scope="col" className="hidden px-4 py-3 text-right font-medium sm:table-cell">
+              <th scope="col" className="px-4 py-3 text-right font-medium">
                 Credits
               </th>
               <th scope="col" className="px-4 py-3 text-right font-medium">
@@ -278,7 +328,7 @@ export default function PaymentsTable({permissions}:{permissions:string[]}) {
               <th scope="col" className="px-4 py-3 font-medium">
                 Status
               </th>
-              <th scope="col" className="hidden px-4 py-3 font-medium xl:table-cell">
+              <th scope="col" className="px-4 py-3 font-medium">
                 Razorpay ID
               </th>
             </tr>
@@ -295,26 +345,26 @@ export default function PaymentsTable({permissions}:{permissions:string[]}) {
               : data.rows.map((p) => (
                   <tr key={p.id} className="transition-colors hover:bg-accent/50">
                     <td className="px-4 py-3 whitespace-nowrap text-muted-foreground">
-                      {dayjs(p.createdAt).format("D MMM, h:mm A")}
+                      {dayjs(p.createdAt).format("D MMM YYYY")}
+                      <span className="block text-xs">{dayjs(p.createdAt).format("h:mm A")}</span>
                     </td>
                     <td className="px-4 py-3">
-                      <Link
-                        href={permissions.includes("users.view") && p.userId ? `/admin/users?user=${p.userId}` : "/admin/payments"}
-                        className="inline-flex min-h-6 items-center font-medium hover:underline"
-                      >
-                        {p.userName || p.userId}
-                      </Link>
+                      {permissions.includes("users.view") && p.userId ? (
+                        <Link href={`/admin/users?user=${encodeURIComponent(p.userId)}`} className="font-medium hover:underline">
+                          {p.userName || p.userId}
+                        </Link>
+                      ) : <span className="font-medium">{p.userName || p.userId || "Deleted account"}</span>}
                       <span className="block max-w-[200px] truncate text-xs text-muted-foreground">
                         {p.userEmail}
                       </span>
                     </td>
-                    <td className="hidden px-4 py-3 md:table-cell">
+                    <td className="px-4 py-3">
                       {productName(p)}
                       <span className="block text-xs text-muted-foreground">
                         {p.method?.toUpperCase()}
                       </span>
                     </td>
-                    <td className="num hidden px-4 py-3 text-right sm:table-cell">
+                    <td className="num px-4 py-3 text-right">
                       {p.credits.toLocaleString()}
                     </td>
                     <td className="num px-4 py-3 text-right font-semibold">
@@ -339,7 +389,7 @@ export default function PaymentsTable({permissions}:{permissions:string[]}) {
                       <span
                         className={cn(
                           "rounded-full px-2 py-0.5 text-xs font-medium",
-                          p.status === "captured"
+                          p.status === "captured" && !(p.refundedAmount ?? 0)
                             ? "bg-success-soft text-success"
                             : p.status === "failed"
                               ? "bg-destructive-soft text-destructive"
@@ -348,7 +398,7 @@ export default function PaymentsTable({permissions}:{permissions:string[]}) {
                       >
                         {p.status === "captured" && (p.refundedAmount ?? 0) > 0
                           ? "Partially refunded"
-                          : STATUSES.find(([v]) => v === p.status)?.[1]}
+                          : (STATUSES.find(([v]) => v === p.status)?.[1] ?? p.status)}
                       </span>
                       {(p.refundedAmount ?? 0) > 0 && (
                         <span className="mt-1 block text-xs text-muted-foreground">
@@ -365,7 +415,7 @@ export default function PaymentsTable({permissions}:{permissions:string[]}) {
                         </span>
                       )}
                     </td>
-                    <td className="num hidden px-4 py-3 text-xs text-muted-foreground xl:table-cell">
+                    <td className="num px-4 py-3 text-xs text-muted-foreground">
                       {p.razorpayPaymentId || p.razorpayOrderId || "–"}
                     </td>
                   </tr>
@@ -379,9 +429,9 @@ export default function PaymentsTable({permissions}:{permissions:string[]}) {
             <p className="mt-1 text-sm text-muted-foreground">Try another status or search.</p>
           </div>
         )}
-      </div>
+      </div>}
 
-      {data && data.total > data.pageSize && (
+      {data && data.total > data.pageSize && page <= pages && (
         <nav aria-label="Pagination" className="flex items-center justify-between text-sm">
           <p className="text-muted-foreground">
             {(page - 1) * data.pageSize + 1}–{Math.min(page * data.pageSize, data.total)} of{" "}

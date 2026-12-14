@@ -22,7 +22,9 @@ import { Logo, LogoMark } from "@/components/brand/Logo";
 import ThemeToggle from "@/components/ThemeToggle";
 import { CreditCard, CreditChip } from "@/components/billing/CreditBalance";
 import AvatarWave from "@/components/brand/AvatarWave";
-import CommandMenu, { useCommandMenu, type PaletteInterview } from "@/components/app/CommandMenu";
+import dynamic from "next/dynamic";
+import { useEffect, useState } from "react";
+import type { PaletteInterview } from "@/components/app/CommandMenu";
 import { Avatar, AvatarFallback, AvatarImage, initials } from "@/components/ui/avatar";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import {
@@ -33,6 +35,23 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
+
+const CommandMenu = dynamic(() => import("@/components/app/CommandMenu"));
+
+function useCommandMenu() {
+  const [open, setOpen] = useState(false);
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key.toLowerCase() === "k" && (e.metaKey || e.ctrlKey)) {
+        e.preventDefault();
+        setOpen((o) => !o);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+  return { open, setOpen };
+}
 
 type ShellUser = {
   id: string;
@@ -318,7 +337,7 @@ export default function AppShell({
         })}
       </nav>
 
-      <CommandMenu open={palette.open} onOpenChange={palette.setOpen} interviews={interviews} />
+      {palette.open && <CommandMenu open onOpenChange={palette.setOpen} interviews={interviews} />}
     </div>
   );
 }
