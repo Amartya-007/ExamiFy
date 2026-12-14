@@ -1,0 +1,53 @@
+name: Engineering checks
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: quality-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      NEXT_TELEMETRY_DISABLED: "1"
+      NEXT_PUBLIC_SUPABASE_URL: http://127.0.0.1:55999
+      NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: local-only
+      APP_URL: http://127.0.0.1:3000
+      NEXT_PUBLIC_SITE_URL: http://127.0.0.1:3000
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - name: Verify no .env files are tracked
+        run: |
+          if git ls-files | grep -E '\.env($|\.[^e])' | grep -v '\.env\.example$'; then
+            echo "ERROR: a .env file is tracked by git"; exit 1
+          fi
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version: 26.7.0
+          package-manager-cache: false
+      - run: npm install --global --ignore-scripts npm@12.0.2
+      - run: npm ci
+      - run: npm --prefix agent ci
+      - run: npm audit --audit-level=high
+      - run: npm --prefix agent audit --audit-level=high
+      - run: node docs/production-readiness/verify-routing.mjs
+      - run: npm run secrets:audit
+      - run: npm run crypto:restore-check
+      - run: npm run typecheck
+      - run: npm run lint
+      - name: Test application, ordered migrations, upgrade fixtures and baseline parity
+        run: npm test
+      - run: npm run agent:build
+      - run: npm run build
+      - name: Validate isolated production build
+        run: npm run check

@@ -1,0 +1,36 @@
+name: Public uptime
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "7,37 * * * *"
+
+permissions: {}
+
+jobs:
+  probe:
+    if: ${{ vars.MONITOR_ORIGIN != '' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Check public web process
+        env:
+          ORIGIN: ${{ vars.MONITOR_ORIGIN }}
+        run: |
+          node --input-type=module <<'JS'
+          import { setTimeout as wait } from "node:timers/promises";
+          const endpoint = new URL(process.env.ORIGIN);
+          if (endpoint.protocol !== "https:" || endpoint.origin !== process.env.ORIGIN)
+            throw Error("Expected an HTTPS origin without a trailing slash");
+          endpoint.pathname = "/api/health";
+          for (let attempt = 1; attempt <= 2; attempt++) {
+            try {
+              const r = await fetch(endpoint, { redirect: "error", signal: AbortSignal.timeout(8000) });
+              if (r.status === 200) {
+                const body = await r.json();
+                if (body.status === "ready" && body.service === "ExamiFy") process.exit(0);
+              }
+            } catch {}
+            if (attempt === 1) await wait(10000);
+          }
+          throw Error("Public health check failed twice");
+          JS
