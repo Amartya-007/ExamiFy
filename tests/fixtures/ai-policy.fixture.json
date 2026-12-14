@@ -1,0 +1,23 @@
+{
+  "version": "fixture-1.0",
+  "enabled": true,
+  "fallback": true,
+  "day": 50000000,
+  "month": 100000000,
+  "userDay": 20000000,
+  "userMonth": 50000000,
+  "providers": {
+    "openai": {
+      "rpm": 30,
+      "concurrency": 6,
+      "text": { "model": "gpt-4.1-mini", "input": 0.4, "cached": 0.1, "output": 1.6 },
+      "voice": { "model": "gpt-realtime", "minute": 200000 }
+    },
+    "gemini": {
+      "rpm": 30,
+      "concurrency": 6,
+      "text": { "model": "gemini-3.1-flash-lite", "input": 0.25, "cached": 0.025, "output": 1.5 },
+      "voice": { "model": "gemini-3.8-live", "minute": 200000 }
+    }
+  }
+}
