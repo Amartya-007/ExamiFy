@@ -1,6 +1,11 @@
 #!/usr/bin/env node
 // Post-deployment database verification: confirms critical objects exist in production.
 // Usage: node scripts/db-verify.mjs
+//
+// Supabase CLI v3.4+ uses `supabase db query --remote --yes <sql>` and renders
+// results with box-drawing borders (┌┐└┘│). Booleans render as "true"/"false",
+// integers as bare digits. This script parses those formats explicitly.
+
 import { readdir } from "node:fs/promises";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
@@ -10,20 +15,39 @@ import { fileURLToPath } from "node:url";
 const exec = promisify(execFile);
 const __dir = dirname(fileURLToPath(import.meta.url));
 const root = resolve(__dir, "..");
+// On Windows the .bin/supabase shim is a bash script that Node cannot spawn.
+// Invoke the JS entry-point directly via the current node executable instead.
+const SUPABASE_BIN = resolve(root, "node_modules/supabase/dist/supabase.js");
 
 async function runQuery(sql) {
   try {
-    const { stdout } = await exec(
-      resolve(root, "node_modules/.bin/supabase"),
-      ["db", "query", "--remote", "--yes", sql],
+    const { stdout, stderr } = await exec(
+      process.execPath,
+      [SUPABASE_BIN, "db", "query", "--remote", "--yes", sql],
       { cwd: root },
     );
-    return stdout;
+    // Table output is on stdout when invoked via node; stderr carries status/update notices
+    return stdout || stderr;
   } catch (err) {
-    return err.stdout ?? "";
+    return (err.stdout ?? "") || (err.stderr ?? "");
   }
 }
 
+// Extract the first data-cell value from a box-drawing table rendered by supabase db query.
+// Table structure: ┌─┐ (top border) │ header │ ├─┤ (separator) │ value │ └─┘ (bottom border)
+// We skip border rows (contain ┌┐└┘├┤─) and also skip the first non-border row (the header).
+function firstCell(output) {
+  let headerSeen = false;
+  for (const line of (output ?? "").split("\n")) {
+    if (!line.includes("│")) continue;
+    if (/[┌┐└┘├┤─]/.test(line)) continue;
+    // First non-border │ row is the column header names — skip it
+    if (!headerSeen) { headerSeen = true; continue; }
+    const cell = line.split("│")[1]?.trim();
+    if (cell !== undefined && cell !== "") return cell;
+  }
+  return null;
+}
 
 const checks = [];
 let failures = 0;
@@ -39,10 +63,21 @@ function fail(name, detail) {
   failures++;
 }
 
-async function check(name, sql, expectFn) {
+// Assert that the first cell equals "true" (boolean EXISTS query)
+async function checkExists(name, sql) {
   const output = await runQuery(sql);
-  const ok = expectFn(output);
-  if (ok) pass(name); else fail(name, output.trim().slice(0, 120));
+  const cell = firstCell(output);
+  if (cell === "true") pass(name);
+  else fail(name, `got: ${cell ?? "(no output)"}`);
+}
+
+// Assert that the first cell is a positive integer (count query)
+async function checkCount(name, sql, expected) {
+  const output = await runQuery(sql);
+  const cell = firstCell(output);
+  const n = parseInt(cell ?? "", 10);
+  if (expected !== undefined ? n === expected : n > 0) pass(name);
+  else fail(name, `got: ${cell ?? "(no output)"}${expected !== undefined ? `, expected: ${expected}` : ", expected: > 0"}`);
 }
 
 async function main() {
@@ -52,13 +87,13 @@ async function main() {
   const localFiles = (await readdir(resolve(root, "supabase/migrations")))
     .filter((f) => f.endsWith(".sql"));
   const expectedCount = localFiles.length;
-  await check(
+  await checkCount(
     `schema_migrations has ${expectedCount} rows`,
     `SELECT count(*)::int AS n FROM supabase_migrations.schema_migrations;`,
-    (out) => out.includes(String(expectedCount)),
+    expectedCount,
   );
 
-  // 2. Critical functions exist with non-null body
+  // 2. Critical functions exist
   for (const fn of [
     "admit_ai_provider",
     "adjust_admin_credits",
@@ -66,46 +101,41 @@ async function main() {
     "apply_payment",
     "apply_refund",
   ]) {
-    await check(
+    await checkCount(
       `function ${fn} exists`,
-      `SELECT count(*)::int AS n FROM pg_proc WHERE proname='${fn}';`,
-      (out) => /[│|]\s*[1-9]\d*\s*[│|]/.test(out),
+      `SELECT count(*)::int AS n FROM pg_proc WHERE proname = '${fn}';`,
     );
   }
 
   // 3. private.ai_gate exists and has exactly 1 row
-  await check(
+  await checkExists(
     "private.ai_gate exists",
     `SELECT EXISTS(SELECT 1 FROM pg_tables WHERE schemaname='private' AND tablename='ai_gate') AS exists;`,
-    (out) => out.includes("t"),
   );
-  await check(
+  await checkCount(
     "private.ai_gate has 1 row",
     `SELECT count(*)::int AS n FROM private.ai_gate;`,
-    (out) => out.includes("1"),
+    1,
   );
 
   // 4. private.ai_attempts exists
-  await check(
+  await checkExists(
     "private.ai_attempts exists",
     `SELECT EXISTS(SELECT 1 FROM pg_tables WHERE schemaname='private' AND tablename='ai_attempts') AS exists;`,
-    (out) => out.includes("t"),
   );
 
   // 5. webhook_events has lease columns
   for (const col of ["lease_token", "locked_until", "attempts"]) {
-    await check(
+    await checkExists(
       `webhook_events.${col} exists`,
       `SELECT EXISTS(SELECT 1 FROM information_schema.columns WHERE table_schema='public' AND table_name='webhook_events' AND column_name='${col}') AS exists;`,
-      (out) => out.includes("t"),
     );
   }
 
   // 6. billing_jobs.lease_token exists
-  await check(
+  await checkExists(
     "billing_jobs.lease_token exists",
     `SELECT EXISTS(SELECT 1 FROM information_schema.columns WHERE table_schema='public' AND table_name='billing_jobs' AND column_name='lease_token') AS exists;`,
-    (out) => out.includes("t"),
   );
 
   // 7. Encrypted columns on attempts and feedback
@@ -114,10 +144,9 @@ async function main() {
     ["attempts", "scratchpad_enc"],
     ["feedback", "report_enc"],
   ]) {
-    await check(
+    await checkExists(
       `${tbl}.${col} exists`,
       `SELECT EXISTS(SELECT 1 FROM information_schema.columns WHERE table_schema='public' AND table_name='${tbl}' AND column_name='${col}') AS exists;`,
-      (out) => out.includes("t"),
     );
   }
 
@@ -127,28 +156,25 @@ async function main() {
     "attempts_scratchpad_enc_format",
     "feedback_report_enc_format",
   ]) {
-    await check(
+    await checkExists(
       `constraint ${constraint} exists`,
       `SELECT EXISTS(SELECT 1 FROM pg_constraint WHERE conname='${constraint}') AS exists;`,
-      (out) => out.includes("t"),
     );
   }
 
   // 9. Backfill functions exist
   for (const fn of ["crypto_backfill_page", "crypto_backfill_replace"]) {
-    await check(
+    await checkCount(
       `function ${fn} exists`,
-      `SELECT count(*)::int AS n FROM pg_proc WHERE proname='${fn}';`,
-      (out) => /[│|]\s*[1-9]\d*\s*[│|]/.test(out),
+      `SELECT count(*)::int AS n FROM pg_proc WHERE proname = '${fn}';`,
     );
   }
 
   // 10. Billing lease functions exist
   for (const fn of ["claim_billing_job", "claim_billing_event"]) {
-    await check(
+    await checkCount(
       `function ${fn} exists`,
-      `SELECT count(*)::int AS n FROM pg_proc WHERE proname='${fn}';`,
-      (out) => /[│|]\s*[1-9]\d*\s*[│|]/.test(out),
+      `SELECT count(*)::int AS n FROM pg_proc WHERE proname = '${fn}';`,
     );
   }
 

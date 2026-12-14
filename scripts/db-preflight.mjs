@@ -1,6 +1,10 @@
 #!/usr/bin/env node
 // Pre-deployment database preflight: identifies pending migrations and dependency issues.
 // Usage: node scripts/db-preflight.mjs
+//
+// On Windows the .bin/supabase shim is a bash script that Node cannot spawn.
+// We invoke node_modules/supabase/dist/supabase.js via the current node executable.
+// Table output from `supabase db query` is on stdout when invoked this way.
 import { readdir, readFile } from "node:fs/promises";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
@@ -10,28 +14,11 @@ import { fileURLToPath } from "node:url";
 const exec = promisify(execFile);
 const __dir = dirname(fileURLToPath(import.meta.url));
 const root = resolve(__dir, "..");
-
-async function getProjectRef() {
-  // Read the linked project ref from supabase/.temp/project-ref (set by `supabase link`)
-  try {
-    const ref = (await readFile(resolve(root, "supabase/.temp/project-ref"), "utf8")).trim();
-    if (ref) return ref;
-  } catch {}
-  // Fallback: SUPABASE_PROJECT_ID env var
-  const env = process.env.SUPABASE_PROJECT_ID?.trim();
-  if (env) return env;
-  throw new Error(
-    "No linked project found. Run `supabase link` first or set SUPABASE_PROJECT_ID.",
-  );
-}
+const SUPABASE_BIN = resolve(root, "node_modules/supabase/dist/supabase.js");
 
 async function runSupabase(...args) {
   try {
-    const { stdout, stderr } = await exec(
-      resolve(root, "node_modules/.bin/supabase"),
-      args,
-      { cwd: root },
-    );
+    const { stdout, stderr } = await exec(process.execPath, [SUPABASE_BIN, ...args], { cwd: root });
     return { stdout, stderr, ok: true };
   } catch (err) {
     return { stdout: err.stdout ?? "", stderr: err.stderr ?? "", ok: false, err };
@@ -44,10 +31,35 @@ async function query(sql) {
   return stdout;
 }
 
+async function getProjectRef() {
+  try {
+    const ref = (await readFile(resolve(root, "supabase/.temp/project-ref"), "utf8")).trim();
+    if (ref) return ref;
+  } catch {}
+  const env = process.env.SUPABASE_PROJECT_ID?.trim();
+  if (env) return env;
+  throw new Error("No linked project found. Run `supabase link` first or set SUPABASE_PROJECT_ID.");
+}
+
+// Extract the first data-cell value from a box-drawing table rendered by supabase db query.
+// Table structure: ┌─┐ (top border) │ header │ ├─┤ (separator) │ value │ └─┘ (bottom border)
+// We skip border rows (contain ┌┐└┘├┤─) and also skip the first non-border row (the header).
+function firstCell(output) {
+  let headerSeen = false;
+  for (const line of (output ?? "").split("\n")) {
+    if (!line.includes("│")) continue;
+    if (/[┌┐└┘├┤─]/.test(line)) continue;
+    if (!headerSeen) { headerSeen = true; continue; }
+    const cell = line.split("│")[1]?.trim();
+    if (cell !== undefined && cell !== "") return cell;
+  }
+  return null;
+}
+
 async function main() {
   const projectRef = await getProjectRef();
 
-  // Guard: reject local instance refs (they look like short local IDs, not 20-char project IDs)
+  // Guard: reject local instance refs (they are not 16–26 lowercase alphanumeric chars)
   if (!/^[a-z][a-z0-9]{15,25}$/.test(projectRef)) {
     console.error(`ERROR: Project ref "${projectRef}" does not look like a hosted Supabase project.`);
     console.error("       Refusing to run preflight against a potential local instance.");
@@ -62,35 +74,28 @@ async function main() {
     .filter((f) => f.endsWith(".sql"))
     .sort();
 
-
   // Get remote migration list
-  const { stdout: listOut, ok: listOk } = await runSupabase(
-    "migration", "list", "--remote",
-  );
+  const { stdout: listOut, ok: listOk } = await runSupabase("migration", "list", "--remote");
   if (!listOk) {
     console.error("ERROR: Could not retrieve remote migration list.");
-    console.error(listOut);
     process.exit(1);
   }
 
-  // Parse applied versions from migration list output.
-  // The CLI renders a Unicode table: │ <version> │ <local> │ <remote> │ ...
-  // A migration is applied remotely when cols[3] contains a date string (20\d{12})
-  // or a checkmark (✓). Treat any other non-empty value as unapplied to avoid
-  // misclassifying error text as "applied".
+  // Parse applied versions. The CLI (invoked via node supabase.js) renders a pipe-separated
+  // table with backtick-quoted versions:
+  //   Local            | Remote           | Time (UTC)
+  //   `20261126114350` | `20261126114350` | `2026-11-26 11:43:50`
+  //   `20261129150000` |                  |   ← pending (remote column empty)
+  // A migration is applied remotely when the remote column (cols[1]) contains a version.
   const appliedVersions = new Set();
-  const REMOTE_APPLIED = /20\d{12}|✓|applied/i;
   for (const line of listOut.split("\n")) {
-    const versionMatch = line.match(/│\s*(\d{14})\s*│/);
-    if (!versionMatch) continue;
-    const cols = line.split("│").map((s) => s.trim());
-    // cols[0]="", cols[1]=version, cols[2]=local, cols[3]=remote
-    if (cols.length >= 4 && REMOTE_APPLIED.test(cols[3])) {
-      appliedVersions.add(versionMatch[1]);
-    }
+    const cols = line.split("|").map((s) => s.trim());
+    if (cols.length < 2) continue;
+    // Extract version from backtick-quoted remote column
+    const remoteMatch = cols[1].match(/`(\d{14})`/);
+    if (remoteMatch) appliedVersions.add(remoteMatch[1]);
   }
 
-  // Identify pending: local but not applied remotely
   const pending = localFiles.filter((f) => !appliedVersions.has(f.slice(0, 14)));
   console.log(`\nLocal migrations:   ${localFiles.length}`);
   console.log(`Applied remotely:   ${appliedVersions.size}`);
@@ -104,63 +109,54 @@ async function main() {
   console.log("\nPending migrations:");
   for (const f of pending) console.log("  " + f);
 
-  // Dependency check: for each pending migration, extract referenced table names
-  // and verify they exist via pg_tables
+  // Dependency check: for each pending migration's functions, verify schema-qualified
+  // tables they reference exist in production.
   let dependencyIssues = 0;
   const tableRefPattern = /(?:FROM|JOIN|INTO|UPDATE|REFERENCES|TABLE)\s+([a-zA-Z_][a-zA-Z0-9_.]*)/gi;
-  const functionPattern = /CREATE\s+(?:OR\s+REPLACE\s+)?FUNCTION\s+([a-zA-Z_][a-zA-Z0-9_.]*)/gi;
+  const functionPattern = /CREATE\s+(?:OR\s+REPLACE\s+)?FUNCTION\s+/gi;
 
   for (const file of pending) {
     const sql = await readFile(resolve(migrationDir, file), "utf8");
     const referencedTables = new Set();
 
-    // Extract tables that functions reference (not DDL targets themselves)
-    const funcMatches = [...sql.matchAll(functionPattern)];
-    if (funcMatches.length > 0) {
+    if ([...sql.matchAll(functionPattern)].length > 0) {
       let match;
       tableRefPattern.lastIndex = 0;
       while ((match = tableRefPattern.exec(sql)) !== null) {
-        const name = match[1].replace(/^public\./, "").replace(/^private\./, "");
-        // Skip SQL keywords and common non-table names
-        if (!/^(select|where|set|on|and|or|not|null|true|false|begin|end|declare|returns|table|function|index|schema|constraint|trigger|policy|sequence|view|type|row|column|default|primary|foreign|key|unique|check|references|delete|insert|update|from|join|into|values|case|when|then|else|found|strict|volatile|stable|immutable|language|security|invoker|definer|search_path|returns|setof|jsonb|text|uuid|boolean|integer|bigint|timestamptz|interval|perform|raise|exception|notice|format|coalesce|exists|array|unnest|sum|count|max|min|ceil|floor|now|date_trunc|clock_timestamp|make_interval|extract|epoch|nextval|public|private|auth|pg_advisory_xact_lock|hashtextextended|btrim|length|jsonb_build_object|jsonb_agg|jsonb_typeof|jsonb_each|jsonb_populate_record|jsonb_strip_nulls|excluded|found)$/.test(name.toLowerCase())) {
-          referencedTables.add(match[1]);
-        }
+        const name = match[1];
+        if (name.includes(".")) referencedTables.add(name); // only schema-qualified
       }
     }
 
-    if (referencedTables.size === 0) continue;
-
-    // Check existence of tables that look like schema-qualified names
-    const schemaQualified = [...referencedTables].filter((t) => t.includes("."));
-    if (schemaQualified.length === 0) continue;
-
-    for (const tableRef of schemaQualified) {
+    for (const tableRef of referencedTables) {
       const [schema, tname] = tableRef.split(".");
       if (!tname) continue;
       const checkSql = `SELECT EXISTS(SELECT 1 FROM pg_tables WHERE schemaname='${schema.replace(/'/g, "''")}' AND tablename='${tname.replace(/'/g, "''")}') AS exists;`;
       const result = await query(checkSql);
-      // Use a strict pattern: the CLI renders booleans as " f " (space-padded) in a table cell.
-      // Match only a cell-bounded false value to avoid false positives from error messages.
-      if (result && /[│|]\s*f\s*[│|]/.test(result)) {
-        console.error(`\nDEPENDENCY ISSUE in ${file}:`);
-        console.error(`  Table ${tableRef} does not exist in production`);
+      // firstCell returns "true" or "false"; "false" means the table is missing
+      if (firstCell(result) === "false") {
+        console.error(`\nDEPENDENCY ISSUE in ${file}: table ${tableRef} does not exist in production`);
         dependencyIssues++;
       }
     }
   }
 
-  // Check pg_proc for functions with missing relation dependencies
-  const funcDepCheckSql = `
-    SELECT p.proname, d.refobjid::regclass::text AS missing_relation
+  // Check pg_proc for existing public functions with missing relation dependencies
+  const depResult = await query(`
+    SELECT p.proname
     FROM pg_proc p
     JOIN pg_depend d ON d.objid = p.oid AND d.deptype = 'n'
-    JOIN pg_class c ON c.oid = d.refobjid
     WHERE p.pronamespace = 'public'::regnamespace
-      AND NOT EXISTS (SELECT 1 FROM pg_class rc WHERE rc.oid = d.refobjid AND rc.relkind IN ('r','v','m','p'))
+      AND NOT EXISTS (
+        SELECT 1 FROM pg_class rc
+        WHERE rc.oid = d.refobjid AND rc.relkind IN ('r','v','m','p')
+      )
     LIMIT 20;
-  `;
-  const depResult = await query(funcDepCheckSql);
-  if (depResult && depResult.trim() && !depResult.includes("0 rows") && depResult.includes("|")) {
+  `);
+  // If any data rows are present (a data row contains │ but not ─ at start)
+  const hasDepRows = (depResult ?? "").split("\n")
+    .some((l) => l.includes("│") && !/[┌┐└┘├┤─]/.test(l) && l.split("│")[1]?.trim());
+  if (hasDepRows) {
     console.error("\nFunctions with potentially missing dependencies detected in pg_proc.");
     dependencyIssues++;
   }
