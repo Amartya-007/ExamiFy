@@ -1,3 +1,4 @@
+import { readJson } from "@/lib/request-body";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { endpoint, HttpError } from "@/lib/http";
@@ -23,7 +24,7 @@ export function POST(
         mode: z.enum(["now", "cycle_end"]),
         reason: z.string().trim().min(3).max(500),
       })
-      .parse(await req.json());
+      .parse(await readJson(req));
     await requireTarget(admin.id,userId,"subscriptions.cancel");
     const db = privilegedDb();
     const { data: row, error } = await db

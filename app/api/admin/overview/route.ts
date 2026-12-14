@@ -1,3 +1,4 @@
+import { activeByPlan } from "@/lib/billing/active-plans";
 import { z } from "zod";
 import { privilegedDb } from "@/lib/db";
 import { endpoint } from "@/lib/http";
@@ -15,11 +16,12 @@ const query = z.object({
 // General usage analytics plus a separate currency-preserving billing summary.
 export function GET(req: Request) {
   return endpoint(req, async () => {
-    await requirePermission("analytics.view","billing.view");
+    await requirePermission("analytics.view", "billing.view");
     const { range } = query.parse(Object.fromEntries(new URL(req.url).searchParams));
     const db = privilegedDb();
     const from = new Date(Date.now() - range * 86_400_000).toISOString();
-    const [overviewResult, billingResult] = await Promise.all([
+    const [active, overviewResult, billingResult] = await Promise.all([
+      activeByPlan(),
       db.rpc("admin_overview", { p_days: range }),
       db.rpc("admin_billing_summary", { p_from: from }),
     ]);
@@ -30,7 +32,6 @@ export function GET(req: Request) {
     const billingSummary = billingResult.data as AdminOverview["billingSummary"];
     const mix = new Map(o.planMix.map((m) => [m.plan, Number(m.users)]));
     const { totals } = o;
-    const active = await activeByPlan();
     const users = Number(totals.users);
     return {
       ...o,
@@ -61,16 +62,4 @@ export function GET(req: Request) {
       ),
     } satisfies AdminOverview;
   });
-}
-
-async function activeByPlan() {
-  const { data, error } = await privilegedDb()
-    .from("billing_accounts")
-    .select("plan")
-    .eq("plan_status", "active")
-    .neq("plan", "free");
-  if (error) throw error;
-  const counts = new Map<string, number>();
-  for (const { plan } of data) counts.set(plan, (counts.get(plan) ?? 0) + 1);
-  return counts;
 }

@@ -1,3 +1,4 @@
+import { readJson } from "@/lib/request-body";
 import {z} from "zod";
 import {endpoint} from "@/lib/http";
 import {privilegedDb} from "@/lib/db";
@@ -10,7 +11,7 @@ const id=z.string().min(1).max(80);
 function mutate(req:Request,action:"role.create"|"role.update"|"role.delete",permission:string){
  return endpoint(req,async()=>{
   const {user}=await requirePermission(permission);
-  const body=await req.json();
+  const body=await readJson(req);
   const target=action==="role.create"?null:id.parse(body?.id);
   const input=action==="role.delete"?z.strictObject({id,reason}).parse(body):
    (action==="role.create"?z.strictObject({...fields,reason}):z.strictObject({...fields,id,reason})).parse(body);

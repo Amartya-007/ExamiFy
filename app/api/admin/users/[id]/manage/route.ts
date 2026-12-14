@@ -1,3 +1,4 @@
+import { readJson } from "@/lib/request-body";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { endpoint, HttpError } from "@/lib/http";
@@ -12,7 +13,7 @@ export function PATCH(req: Request, ctx: RouteContext<"/api/admin/users/[id]/man
   return endpoint(req, async () => {
     const {user,account}=await requireAnyPermission("users.update","employees.manage");
     const id=z.uuid().parse((await ctx.params).id);
-    const {name,reason}=z.strictObject({name:z.string().trim().min(2).max(80),reason:z.string().trim().min(3).max(500).optional()}).parse(await req.json());
+    const {name,reason}=z.strictObject({name:z.string().trim().min(2).max(80),reason:z.string().trim().min(3).max(500).optional()}).parse(await readJson(req));
     await changeAccount(user.id,id,"user.update",name,reason??"Administrator updated profile name");
     return visibleUser(await getUser(id),account.permissions);
   });
@@ -27,7 +28,7 @@ export function DELETE(req: Request, ctx: RouteContext<"/api/admin/users/[id]/ma
         reason: z.string().trim().min(3).max(500),
         confirmEmail: z.email(),
       })
-      .parse(await req.json());
+      .parse(await readJson(req));
     const db = privilegedDb();
     const claim = { p_owner: id, p_token: randomUUID() };
     const auditId = await startAdminAudit({

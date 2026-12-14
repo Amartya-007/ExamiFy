@@ -1,3 +1,4 @@
+import { readJson } from "@/lib/request-body";
 import { z } from "zod";
 import { privilegedDb } from "@/lib/db";
 import { endpoint, HttpError } from "@/lib/http";
@@ -23,7 +24,7 @@ export function POST(req: Request, ctx: RouteContext<"/api/admin/users/[id]/cred
   return endpoint(req, async () => {
     const { user: admin,account } = await requirePermission("credits.manage");
     const id = z.uuid().parse((await ctx.params).id);
-    const { delta, note, requestId } = input.parse(await req.json());
+    const { delta, note, requestId } = input.parse(await readJson(req));
     const { data, error } = await privilegedDb().rpc("adjust_admin_credits", {
       p_owner: id,
       p_admin: admin.id,

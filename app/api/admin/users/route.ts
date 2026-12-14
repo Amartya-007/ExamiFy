@@ -1,3 +1,4 @@
+import { readJson } from "@/lib/request-body";
 import { z } from "zod";
 import { endpoint,HttpError } from "@/lib/http";
 import { databaseFailure,requireAnyPermission,requirePermission } from "@/lib/rbac";
@@ -10,7 +11,7 @@ const query=z.object({
  q:z.string().max(100).optional(), role:z.string().max(80).optional(), plan:z.enum(["all","free","paid","pro_month","pro_year"]).default("all"),
  status:z.enum(["all","low","active","suspended"]).default("all"),
  subscriptionStatus:z.enum(["all","none","created","authenticated","active","pending","halted","cancelled","completed","expired"]).default("all"),
- sort:z.string().max(40).optional(),page:z.coerce.number().int().min(1).default(1),pageSize:z.coerce.number().int().min(1).max(10000).default(12)
+ sort:z.string().max(40).optional(),page:z.coerce.number().int().min(1).max(21474836).default(1),pageSize:z.coerce.number().int().min(1).max(100).default(12)
 });
 export function GET(req:Request) {
  return endpoint(req,async()=>{
@@ -28,7 +29,7 @@ export function POST(req:Request) {
  return endpoint(req,async()=>{
    const {user}=await requirePermission("users.create","users.invite","roles.assign");
    const input=z.strictObject({name:z.string().trim().min(2).max(80),email:z.email().max(254),role:z.string().min(1).max(80),
-     status:z.enum(["active","suspended"]), employeeId:optionalField,department:optionalField,reason:z.string().trim().max(500).optional()}).parse(await req.json());
+     status:z.enum(["active","suspended"]), employeeId:optionalField,department:optionalField,reason:z.string().trim().max(500).optional()}).parse(await readJson(req));
    const db=privilegedDb();
    const reason=input.reason||"Staff onboarding";
    const proposed={email:input.email,role:input.role,status:input.status};
