@@ -1,14 +1,17 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { z } from "zod";
 import examplePolicy from "./ai-policy.example.json";
 import { HttpError } from "./http";
 
-// Load local policy override if present; fall back to the example defaults.
-let localPolicy: unknown;
-try {
-  // eslint-disable-next-line @typescript-eslint/no-require-imports
-  localPolicy = require("./ai-policy.local.json");
-} catch {
-  localPolicy = examplePolicy;
+let localPolicy: unknown = examplePolicy;
+if (process.env.NODE_ENV !== "production" && process.env.VERCEL_ENV !== "production") {
+  try {
+    const file = join(process.cwd(), "lib", "ai-policy.local.json");
+    localPolicy = JSON.parse(readFileSync(file, "utf8"));
+  } catch {
+    // The local override is optional. Keep the example defaults when it cannot be loaded.
+  }
 }
 
 export type Provider = "openai" | "gemini";
