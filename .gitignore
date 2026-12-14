@@ -2,20 +2,37 @@
 node_modules/
 .next/
 dist/
+build/
+out/
+.turbo/
+.swc/
 *.tsbuildinfo
 
 # Local credentials and provider configuration
 .env*
 !.env.example
+!agent/.env.example
 client_secret*.json
 *-firebase-adminsdk-*.json
 *.pem
 *.key
 *.p12
 *.pfx
+*.cer
+*.crt
 .vercel/
 supabase/.temp/
 supabase/.branches/
+
+# AI policy local override (use lib/ai-policy.example.json as template)
+lib/ai-policy.local.json
+
+# Internal agent task operational artifacts (not suitable for public history)
+.agents/tasks/migration-audit-phase0.md
+.agents/tasks/migration-reconciliation-report.md
+.agents/tasks/migration-reconciliation-report-v2.md
+.agents/tasks/migration-reconciliation-review.md
+.agents/tasks/migration-reconciliation-review.json
 
 # Local captures, recordings and audit inventories
 /.playwright-cli/
@@ -26,7 +43,19 @@ supabase/.branches/
 playwright-report/
 test-results/
 coverage/
+.nyc_output/
 *.log
+logs/
+
+# Temp and backup files
+*.tmp
+*.bak
+*.swp
+
+# Database dumps
+*.sql.gz
+*.dump
+pg_dump_*
 
 # Local agent configuration and links to the canonical .agents/skills
 /.codex/
@@ -34,6 +63,11 @@ coverage/
 /.junie/skills/
 /.kiro/skills/
 /skills/
+
+# IDE settings
+.vscode/*
+!.vscode/extensions.json
+.idea/
 
 # Operating system metadata
 .DS_Store
