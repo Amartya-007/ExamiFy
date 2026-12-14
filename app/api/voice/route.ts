@@ -1,3 +1,4 @@
+import { readJson } from "@/lib/request-body";
 import { z } from "zod";
 import { authenticated, endpoint, HttpError } from "@/lib/http";
 import { createVoiceSession } from "@/lib/voice-session";
@@ -18,7 +19,7 @@ export function POST(req: Request) {
   return endpoint(req, async () => {
     // Authenticate the user and validate the request.
     const { user, db } = await authenticated();
-    const start = input.parse(await req.json());
+    const start = input.parse(await readJson(req));
 
     let questions: string[] = [];
     let interviewId: string | null = null;

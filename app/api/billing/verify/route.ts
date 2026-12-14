@@ -1,3 +1,4 @@
+import { readJson } from "@/lib/request-body";
 import { z } from "zod";
 import { required } from "@/lib/env";
 import { authenticated, endpoint, HttpError } from "@/lib/http";
@@ -27,7 +28,7 @@ const input = z.object({
 export function POST(req: Request) {
   return endpoint(req, async () => {
     const { user } = await authenticated();
-    const body = input.parse(await req.json());
+    const body = input.parse(await readJson(req));
     const fail = () => new HttpError(400, "We could not verify this payment.");
     const secret = required("RAZORPAY_KEY_SECRET");
     const signed = body.razorpay_order_id

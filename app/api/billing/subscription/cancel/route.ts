@@ -1,3 +1,4 @@
+import { readJson } from "@/lib/request-body";
 import { z } from "zod";
 import { privilegedDb } from "@/lib/db";
 import { authenticated, endpoint, HttpError } from "@/lib/http";
@@ -8,7 +9,7 @@ const input = z.object({ id: z.uuid().optional() });
 export function POST(req: Request) {
   return endpoint(req, async () => {
     const { user, account } = await authenticated("cancel-subscription");
-    const { id } = input.parse(await req.json().catch(() => ({})));
+    const { id } = input.parse(await readJson(req, { optional: true }));
     const current = id ? null : (await accountOf(user.id)).razorpay_subscription_id;
     const db = privilegedDb();
     const query = db

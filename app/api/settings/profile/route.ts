@@ -1,3 +1,4 @@
+import { readJson } from "@/lib/request-body";
 import { authenticated, endpoint } from "@/lib/http";
 import { profileSchema, updateProfile } from "@/lib/settings";
 
@@ -8,6 +9,6 @@ export function PATCH(req: Request) {
     const { user } = await authenticated();
 
     // Parse and persist the submitted profile fields.
-    return updateProfile(user.id, profileSchema.parse(await req.json()));
+    return updateProfile(user.id, profileSchema.parse(await readJson(req)));
   });
 }

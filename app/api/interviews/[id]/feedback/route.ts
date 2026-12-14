@@ -1,11 +1,12 @@
 import { z } from "zod";
 import { authenticated, endpoint, HttpError } from "@/lib/http";
 import { reportView } from "@/lib/presentation";
+import { decryptAttemptTranscript, decryptFeedbackReport } from "@/lib/security/encrypted-fields";
 
 // Retrieve feedback for an interview.
 export function GET(req: Request, ctx: { params: Promise<{ id: string }> }) {
   return endpoint(req, async () => {
-    const { db } = await authenticated();
+    const { db, user } = await authenticated();
     const id = z.uuid().parse((await ctx.params).id);
 
     // Retrieve the interview and latest completed practice attempt.
@@ -14,7 +15,7 @@ export function GET(req: Request, ctx: { params: Promise<{ id: string }> }) {
 
       db
         .from("attempts")
-        .select("*,feedback!inner(report)")
+        .select("*,feedback!inner(report,report_enc)")
         .eq("interview_id", id)
         .eq("mode", "practice")
         .not("ended_at", "is", null)
@@ -41,12 +42,31 @@ export function GET(req: Request, ctx: { params: Promise<{ id: string }> }) {
 
     // Normalize the feedback relationship.
     const feedback = Array.isArray(attempt?.feedback) ? attempt.feedback[0] : attempt?.feedback;
+    const decryptedReport =
+      attempt && feedback
+        ? decryptFeedbackReport<Parameters<typeof reportView>[2]>(
+            attempt.id,
+            user.id,
+            feedback.report_enc,
+            feedback.report,
+          )
+        : null;
 
     // Ensure completed feedback is available.
-    if (!attempt || !feedback?.report) {
+    if (!attempt || !decryptedReport) {
       throw new HttpError(404, "Completed feedback not found.");
     }
 
-    return reportView(attempt, interview, feedback.report);
+    const decryptedAttempt = {
+      ...attempt,
+      transcript: decryptAttemptTranscript(
+        attempt.id,
+        user.id,
+        attempt.transcript_enc,
+        attempt.transcript,
+      ),
+    };
+
+    return reportView(decryptedAttempt, interview, decryptedReport);
   });
 }

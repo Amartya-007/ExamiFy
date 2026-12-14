@@ -1,3 +1,4 @@
+import { readJson } from "@/lib/request-body";
 import { z } from "zod";
 import { authenticated, endpoint } from "@/lib/http";
 import { privilegedDb } from "@/lib/db";
@@ -12,7 +13,7 @@ const schema = z
 export function PATCH(req: Request) {
   return endpoint(req, async () => {
     const { user } = await authenticated();
-    const body = schema.parse(await req.json());
+    const body = schema.parse(await readJson(req));
     const patch = {
       user_id: user.id,
       ...(body.liveCaptions !== undefined ? { live_captions: body.liveCaptions } : {}),

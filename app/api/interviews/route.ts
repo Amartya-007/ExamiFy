@@ -1,16 +1,18 @@
+import { readJson } from "@/lib/request-body";
 import { authenticated, endpoint, HttpError } from "@/lib/http";
 import { saveInterview } from "@/lib/practice";
 import { createInterviewSchema, interviewSpec } from "@/lib/interviews";
 import { estimatedMinutes } from "@/lib/presentation";
+import { historyOptions, historyPage } from "@/lib/history";
 
 // Create a new interview for the authenticated user.
 export function POST(req: Request) {
   return endpoint(req, async () => {
     const { user } = await authenticated();
-    const input = createInterviewSchema.parse(await req.json());
+    const input = createInterviewSchema.parse(await readJson(req));
 
     // Generate and save the interview.
-    const interview = await saveInterview(user.id, interviewSpec(input), undefined, input.source);
+    const interview = await saveInterview(user.id, interviewSpec(input), undefined, input.source,req.signal);
 
     return Response.json(
       {
@@ -47,19 +49,29 @@ export function GET(req: Request) {
       throw new HttpError(400, "Invalid sort order.");
     }
 
-    // Retrieve the user's 100 most recent interviews.
-    const { data: interviews, error } = await db
+    const options = historyOptions(params);
+    if (options.paged && sort !== "recent") {
+      throw new HttpError(400, "Cursor pagination requires recent order.");
+    }
+    const query = db
       .from("interviews")
       .select("id,role,level,type,techstack,questions,created_at")
       .eq("owner_id", user.id)
       .order("created_at", { ascending: false })
-      .limit(100);
+      .order("id", { ascending: false })
+      .limit(options.limit);
+    if (options.after) query.or(options.after);
+    if (options.paged && focus !== "all") {
+      query.eq("type", focus[0].toUpperCase() + focus.slice(1));
+    }
+    const { data, error } = await query;
 
     if (error) {
       throw error;
     }
 
-    const ids = (interviews ?? []).map((item) => item.id);
+    const { items: interviews, nextCursor } = historyPage(data, options);
+    const ids = interviews.map((item) => item.id);
 
     // Retrieve practice attempts and feedback in a single query.
     const { data: attempts, error: attemptsError } = ids.length
@@ -70,6 +82,7 @@ export function GET(req: Request) {
           .eq("mode", "practice")
           .in("interview_id", ids)
           .order("created_at", { ascending: false })
+          .order("id", { ascending: false })
       : { data: [], error: null };
 
     if (attemptsError) {
@@ -154,6 +167,7 @@ export function GET(req: Request) {
     return {
       counts,
       items: filtered,
+      ...(options.paged ? { nextCursor } : {}),
     };
   });
 }

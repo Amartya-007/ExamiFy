@@ -1,3 +1,4 @@
+import { readJson } from "@/lib/request-body";
 import { z } from "zod";
 import { authenticated, endpoint } from "@/lib/http";
 import { interviewCost } from "@/lib/billing/config";
@@ -17,7 +18,7 @@ const input = z.object({
 export function POST(req: Request) {
   return endpoint(req, async () => {
     const { user } = await authenticated();
-    const { questions } = input.parse(await req.json());
+    const { questions } = input.parse(await readJson(req));
     const needed = interviewCost(questions);
     const balance = await balanceOf(user.id);
     if (balance.credits < needed) {

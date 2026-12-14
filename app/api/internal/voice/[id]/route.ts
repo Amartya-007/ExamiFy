@@ -9,10 +9,25 @@ import { specSchema, turnSchema } from "@/lib/interviews";
 import { grade, saveInterview } from "@/lib/practice";
 import { activeAiPolicy, modelName } from "@/lib/ai-policy";
 import { admit, finishProvider, unavailable, usageSchema } from "@/lib/ai-spend";
+import { cryptoReadiness } from "@/lib/security/crypto";
+import {
+  decryptAttemptTranscript,
+  encryptAttemptTranscript,
+} from "@/lib/security/encrypted-fields";
 
 type Context = {
   params: Promise<{ id: string }>;
 };
+
+// Keep the callback allowlist aligned with agent/src/main.ts. Never forward
+// opaque database fields, ciphertext or server configuration to a worker.
+const workerSession = z.object({
+  mode: z.enum(["setup", "practice"]),
+  owner_id: z.uuid(),
+  questions: z.array(z.string().max(2000)).max(10),
+  transcript: z.array(turnSchema).max(2048),
+  created_at: z.iso.datetime({ offset: true }),
+});
 
 // Validate supported voice session commands.
 const command = z.discriminatedUnion("action", [
@@ -83,10 +98,12 @@ export function POST(req: Request, ctx: Context) {
     if (cmd.action === "open") {
       if (session.ended_at) throw new HttpError(409, "Session finished.");
       let fromAdmit = false;
+      let assigned = false;
       try {
         const policy = activeAiPolicy();
         const voice = policy.providers[cmd.provider]?.voice;
-        if (!voice || voice.model !== cmd.model) throw unavailable();
+        if (!voice || voice.model !== cmd.model || !cryptoReadiness().data.configured)
+          throw unavailable();
         fromAdmit = true;
         const job = await admit(
           policy,
@@ -98,51 +115,78 @@ export function POST(req: Request, ctx: Context) {
           voice.minute * 30,
         );
         fromAdmit = false;
-        if (!job) throw unavailable();
+        assigned = true;
+        if (!job || job.owner_id !== session.owner_id || job.mode !== session.mode)
+          throw unavailable();
+        const decryptedTranscript = decryptAttemptTranscript(
+          session.id,
+          session.owner_id,
+          job.transcript_enc,
+          job.transcript,
+        );
+        const details = workerSession.safeParse({
+          owner_id: job.owner_id,
+          mode: job.mode,
+          questions: job.questions,
+          transcript: decryptedTranscript,
+          created_at: job.created_at,
+        });
+        if (!details.success) throw unavailable();
         return {
-          ...job,
+          ...details.data,
           maxOutputTokens: policy.voiceOutputTokens,
           maxInputBytes: policy.maxInputBytes,
         };
       } catch (error) {
+        if (assigned) {
+          // The admission committed, but the worker never received the job
+          // and cannot have contacted a provider. Ambiguous writes stay held.
+          await finishProvider(worker, session.id, "failed", undefined, 0).catch(() => {
+            console.error("Voice startup reservation could not be finalized.");
+          });
+        }
         // Distinguish credit-expiry 409s (from admit) from session-state 409s (from route checks).
-        const errorCategory = (error instanceof HttpError && error.status === 503)
-          ? "ai_unavailable"
-          : (error instanceof HttpError && error.status === 409 && fromAdmit)
-            ? "credit_expired"
-            : (error instanceof HttpError && error.status === 409)
-              ? "conflict"
-              : "unknown";
-        console.error(JSON.stringify({
-          timestamp: new Date().toISOString(),
-          severity: "error",
-          service: "web",
-          module: "internal",
-          event: "voice.open.failed",
-          attemptId: session.id,
-          action: "open",
-          errorCategory,
-          retryable: false,
-        }));
-        // open_voice_job requires ended_at IS NULL. Only the winner of this
-        // conditional update can release a never-assigned worker's reservation.
+        const errorCategory =
+          error instanceof HttpError && error.status === 503
+            ? "ai_unavailable"
+            : error instanceof HttpError && error.status === 409 && fromAdmit
+              ? "credit_expired"
+              : error instanceof HttpError && error.status === 409
+                ? "conflict"
+                : "unknown";
+        console.error(
+          JSON.stringify({
+            timestamp: new Date().toISOString(),
+            severity: "error",
+            service: "web",
+            module: "internal",
+            event: "voice.open.failed",
+            attemptId: session.id,
+            action: "open",
+            errorCategory,
+            retryable: false,
+          }),
+        );
+        // Leave reconnects alone. On initial startup close only our own claim
+        // or a still-unassigned row, never another worker's reservation.
         if (!session.worker_id) {
           try {
-            const { data: closed, error: closeError } = await db
+            const close = db
               .from("attempts")
               .update({ ended_at: new Date().toISOString() })
               .eq("id", session.id)
               .eq("owner_id", session.owner_id)
-              .is("worker_id", null)
-              .is("ended_at", null)
-              .select("id");
+              .is("ended_at", null);
+            const { data: closed, error: closeError } = await (
+              assigned ? close.eq("worker_id", worker) : close.is("worker_id", null)
+            ).select("id");
             if (!closeError && closed?.length === 1 && closed[0].id === session.id)
               await releaseCredit(session.id);
           } catch {
             // An ambiguous close must leave the bounded hold to expire.
           }
         }
-        throw error;
+        throw assigned ? unavailable() : error;
       }
     }
 
@@ -179,11 +223,18 @@ export function POST(req: Request, ctx: Context) {
       );
     }
 
+    const hasAssistantTurn = cmd.turns.some(
+      (turn) => turn.role === "assistant" && turn.content.trim().length > 0,
+    );
+    const turnsEnc = encryptAttemptTranscript(session.id, session.owner_id, cmd.turns);
+
     const { data: saved, error } = await db.rpc("checkpoint_credited_voice", {
       p_attempt: session.id,
       p_worker: worker,
-      p_turns: cmd.turns,
+      p_turns: [],
       p_end: cmd.action === "end",
+      p_turns_enc: turnsEnc,
+      p_has_assistant_turn: hasAssistantTurn,
     });
     if (error) throw error;
     if (!saved) throw new HttpError(409, "Session changed.");

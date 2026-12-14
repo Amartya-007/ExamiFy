@@ -1,4 +1,6 @@
+import { readJson } from "@/lib/request-body";
 import { z } from "zod";
+import { avatarSchema } from "@/lib/settings";
 import { authenticated, endpoint } from "@/lib/http";
 import { deleteOwnAccount } from "@/lib/billing/account-deletion";
 
@@ -8,15 +10,7 @@ const fields = z
     target_role: z.string().trim().max(80),
     level: z.enum(["Student", "Junior", "Mid", "Senior"]),
     techstack: z.array(z.string().trim().max(64)).max(8),
-    photo_url: z
-      .union([
-        z.url({ protocol: /^https$/ }).max(200000),
-        z
-          .string()
-          .max(200000)
-          .regex(/^data:image\/(?:jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/),
-      ])
-      .nullable(),
+    photo_url: avatarSchema,
     onboarded: z.boolean(),
   })
   .partial()
@@ -35,7 +29,7 @@ export function GET(req: Request) {
 export function PATCH(req: Request) {
   return endpoint(req, async () => {
     const { db, user } = await authenticated();
-    const patch = fields.parse(await req.json());
+    const patch = fields.parse(await readJson(req));
     const { data, error } = await db
       .from("profiles")
       .update(patch)
@@ -49,7 +43,7 @@ export function PATCH(req: Request) {
 // Deletes the authenticated user's profile.
 export function DELETE(req: Request) {
   return endpoint(req, async () => {
-    z.object({ confirmation: z.literal("DELETE") }).parse(await req.json());
+    z.object({ confirmation: z.literal("DELETE") }).parse(await readJson(req));
     await deleteOwnAccount();
     return { ok: true };
   });

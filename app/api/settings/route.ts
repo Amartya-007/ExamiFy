@@ -1,3 +1,4 @@
+import { readJson } from "@/lib/request-body";
 import { authenticated, endpoint } from "@/lib/http";
 import { profileSchema, updateProfile } from "@/lib/settings";
 import { z } from "zod";
@@ -36,7 +37,7 @@ export function GET(req: Request) {
 export function PATCH(req: Request) {
   return endpoint(req, async () => {
     const { user } = await authenticated();
-    const body = await req.json();
+    const body = await readJson(req);
     if ("liveCaptions" in body || "theme" in body) {
       const x = z
         .object({

@@ -1,10 +1,11 @@
 import { z } from "zod";
 import { authenticated, endpoint, HttpError } from "@/lib/http";
+import { decryptFeedbackReport } from "@/lib/security/encrypted-fields";
 
 // Retrieve an interview and its latest practice status.
 export function GET(req: Request, ctx: { params: Promise<{ id: string }> }) {
   return endpoint(req, async () => {
-    const { db } = await authenticated();
+    const { db, user } = await authenticated();
     const id = z.uuid().parse((await ctx.params).id);
 
     // Retrieve interview details and the latest practice attempt.
@@ -17,7 +18,7 @@ export function GET(req: Request, ctx: { params: Promise<{ id: string }> }) {
 
       db
         .from("attempts")
-        .select("ended_at,feedback(report)")
+        .select("id,ended_at,feedback(report,report_enc)")
         .eq("interview_id", id)
         .eq("mode", "practice")
         .order("created_at", { ascending: false })
@@ -44,7 +45,15 @@ export function GET(req: Request, ctx: { params: Promise<{ id: string }> }) {
     // Normalize feedback and extract the overall score.
     const feedback = Array.isArray(attempt?.feedback) ? attempt.feedback[0] : attempt?.feedback;
 
-    const report = feedback?.report as { totalScore?: number } | undefined;
+    const report =
+      attempt && feedback
+        ? (decryptFeedbackReport<{ totalScore?: number }>(
+            attempt.id,
+            user.id,
+            feedback.report_enc,
+            feedback.report,
+          ) ?? undefined)
+        : undefined;
 
     // Calculate interview duration.
     const questionCount = interview.questions.length;

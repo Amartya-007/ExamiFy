@@ -1,4 +1,7 @@
 import Link from "next/link";
+import { headers } from "next/headers";
+import { publicOrigin } from "@/lib/public-pages";
+import PerformanceChoice from "@/components/marketing/PerformanceChoice";
 import { ArrowUpRight, Check } from "lucide-react";
 
 import { isAuthenticated } from "@/lib/actions/auth.action";
@@ -21,6 +24,7 @@ import {
 } from "@/components/ui/accordion";
 
 const sample = demoFeedback.i1;
+export const metadata = { alternates: { canonical: "/" } };
 
 const FAQ = [
   {
@@ -54,6 +58,8 @@ const FAQ = [
 ];
 
 export default async function Landing() {
+  const nonce=(await headers()).get("x-nonce")??undefined;
+  const website={"@context":"https://schema.org","@type":"WebSite",name:"Examify",url:publicOrigin()+"/"};
   const authed = await isAuthenticated().catch(() => false);
   const primary = authed
     ? { href: "/dashboard", label: "Open your dashboard" }
@@ -62,6 +68,8 @@ export default async function Landing() {
 
   return (
     <div className="relative min-h-[100dvh] overflow-x-clip">
+      <script nonce={nonce} type="application/ld+json">{JSON.stringify(website).replace(/</g,"\\u003c")}</script>
+      <a href="#main" className="sr-only focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:z-[60] focus:rounded-md focus:bg-card focus:p-3">Skip to main content</a>
       {/* Floating nav */}
       <header className="fixed inset-x-0 top-3 z-50 px-3 sm:top-4">
         <div className="glass mx-auto flex h-14 max-w-6xl items-center gap-2 rounded-2xl pr-2 pl-4">
@@ -100,7 +108,7 @@ export default async function Landing() {
         </div>
       </header>
 
-      <main id="main">
+      <main id="main" tabIndex={-1}>
         {/* Hero */}
         <section className="bg-night relative flex flex-col pt-32 sm:pt-40">
           <div className="mx-auto w-full max-w-6xl px-5 sm:px-6">
@@ -307,6 +315,7 @@ export default async function Landing() {
             Source on GitHub <ArrowUpRight className="size-3.5" />
           </a>
         </div>
+        <PerformanceChoice />
       </footer>
     </div>
   );

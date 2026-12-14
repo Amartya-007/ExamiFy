@@ -1,5 +1,6 @@
+import { allowsCheckout } from "@/lib/operations";
+import { readJson } from "@/lib/request-body";
 import { z } from "zod";
-import Razorpay from "razorpay";
 import { randomUUID } from "node:crypto";
 import { authenticated, endpoint, HttpError } from "@/lib/http";
 import {
@@ -30,7 +31,8 @@ type Slot =
 export function POST(req: Request) {
   return endpoint(req, async () => {
     const { user } = await authenticated();
-    const { kind, productId, currency, amount: quotedAmount } = input.parse(await req.json());
+    if (!allowsCheckout(user.id)) throw new HttpError(503, "New purchases are temporarily paused.");
+    const { kind, productId, currency, amount: quotedAmount } = input.parse(await readJson(req));
     const product = productOf(kind, productId);
     const amount = toMinor(product.price[currency]);
     if (currency === "INR" && amount < 100) throw new HttpError(400, "Minimum payment is ₹1.");
@@ -55,7 +57,7 @@ export function POST(req: Request) {
       email: user.email ?? undefined,
     };
     if (kind === "pack") {
-      const client = new Razorpay({ key_id: keyId, key_secret: required("RAZORPAY_KEY_SECRET") });
+      required("RAZORPAY_KEY_SECRET");
       const token = randomUUID();
       const db = privilegedDb();
       const claim = { p_owner: user.id, p_token: token };
@@ -69,23 +71,21 @@ export function POST(req: Request) {
       if (reserved.error) throw reserved.error;
       if (reserved.data !== true)
         throw new HttpError(409, "Checkout is unavailable for this account.");
-      const order = await client.orders
-        .create({
-          amount,
-          currency,
-          receipt: token,
-          notes: { ...notes, checkoutId: token },
+      // Use the same bounded, no-redirect transport as subscriptions. Never retry a create.
+      const order = await razorpay<{ id: string }>("/orders", {
+        method: "POST",
+        body: { amount, currency, receipt: token, notes: { ...notes, checkoutId: token } },
+      })
+        .then((result) => {
+          if (!result?.id) throw new HttpError(503, "Could not verify the payment order.");
+          return result;
         })
         .catch(async (error: unknown) => {
-          // One-time orders cannot renew. The provider never gave the browser a checkout id.
-          await db.rpc("finish_pack_checkout", { ...claim, p_order_id: null });
-          const status =
-            error && typeof error === "object" && "statusCode" in error && error.statusCode;
-          if (status === 401 || status === 403)
-            throw new HttpError(401, "Payment provider authentication failed.");
-          throw new HttpError(500, "Could not create the payment order. Try again shortly.");
+          // No order ID reached the browser. The one-time order cannot renew.
+          const cleanup = await db.rpc("finish_pack_checkout", { ...claim, p_order_id: null });
+          if (cleanup.error) throw cleanup.error;
+          throw error;
         });
-      if (!order?.id) throw new HttpError(503, "Could not verify the payment order.");
       const finished = await db.rpc("finish_pack_checkout", { ...claim, p_order_id: order.id });
       if (finished.error) throw finished.error;
       if (finished.data !== true)

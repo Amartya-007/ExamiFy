@@ -1,3 +1,4 @@
+import { readJson } from "@/lib/request-body";
 import { z } from "zod";
 import { sessionDb } from "@/lib/db";
 import { appUrl, required } from "@/lib/env";
@@ -14,6 +15,7 @@ async function googleEnabled() {
       {
         headers: { apikey: required("NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY") },
         cache: "no-store",
+        redirect: "error",
         signal: AbortSignal.timeout(5000),
       },
     );
@@ -35,7 +37,7 @@ export function POST(req: Request, ctx: Context) {
       case "signup": {
         const input = z
           .object({ name: z.string().trim().min(2).max(80), email, password })
-          .parse(await req.json());
+          .parse(await readJson(req));
         const { data, error } = await db.auth.signUp({
           email: input.email,
           password: input.password,
@@ -65,7 +67,7 @@ export function POST(req: Request, ctx: Context) {
       case "signin": {
         const input = z
           .object({ email, password: z.string().min(1).max(128) })
-          .parse(await req.json());
+          .parse(await readJson(req));
         const { data, error } = await db.auth.signInWithPassword(input);
         if (error) {
           if (error.code === "email_not_confirmed")
@@ -102,7 +104,7 @@ export function POST(req: Request, ctx: Context) {
         return { url: data.url };
       }
       case "forgot": {
-        const input = z.object({ email }).parse(await req.json());
+        const input = z.object({ email }).parse(await readJson(req));
         const { error } = await db.auth.resetPasswordForEmail(input.email, {
           redirectTo: callback,
         });
@@ -115,8 +117,8 @@ export function POST(req: Request, ctx: Context) {
       case "password": {
         const { db } = await authenticated();
         const input = z
-          .object({ password, currentPassword: z.string().optional() })
-          .parse(await req.json());
+          .object({ password, currentPassword: z.string().max(128).optional() })
+          .parse(await readJson(req));
         const { error } = await db.auth.updateUser({
           password: input.password,
           ...(input.currentPassword ? { current_password: input.currentPassword } : {}),

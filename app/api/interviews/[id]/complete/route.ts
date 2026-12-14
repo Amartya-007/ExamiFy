@@ -1,3 +1,4 @@
+import { readJson } from "@/lib/request-body";
 import { z } from "zod";
 import { authenticated, endpoint, HttpError } from "@/lib/http";
 import { grade } from "@/lib/practice";
@@ -10,7 +11,7 @@ export function POST(req: Request, ctx: { params: Promise<{ id: string }> }) {
     const id = z.uuid().parse((await ctx.params).id);
 
     // Extract the attempt ID from the request body or query parameters.
-    const body = await req.json().catch(() => ({}));
+    const body = await readJson(req, { optional: true });
 
     const sessionId = z
       .uuid()
@@ -43,7 +44,7 @@ export function POST(req: Request, ctx: { params: Promise<{ id: string }> }) {
     }
 
     // Generate or retrieve interview feedback.
-    const result = await grade(attempt.id);
+    const result = await grade(attempt.id,req.signal);
 
     return {
       status: result.status === "ready" ? "completed" : result.status,

@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { authenticated, endpoint } from "@/lib/http";
+import { decryptFeedbackReport } from "@/lib/security/encrypted-fields";
 
 // Search the signed-in user's interviews.
 export function GET(req: Request) {
@@ -36,7 +37,7 @@ export function GET(req: Request) {
     const { data: attempts, error: attemptsError } = ids.length
       ? await db
           .from("attempts")
-          .select("interview_id,feedback(report)")
+          .select("id,interview_id,feedback(report,report_enc)")
           .in("interview_id", ids)
           .eq("owner_id", user.id)
           .eq("mode", "practice")
@@ -49,7 +50,16 @@ export function GET(req: Request) {
       interviews: (data || []).map((i) => {
         const attempt = attempts?.find((a) => a.interview_id === i.id);
         const feedback = Array.isArray(attempt?.feedback) ? attempt.feedback[0] : attempt?.feedback;
-        const score = (feedback?.report as { totalScore?: number } | undefined)?.totalScore ?? null;
+        const report =
+          attempt && feedback
+            ? decryptFeedbackReport<{ totalScore?: number }>(
+                attempt.id,
+                user.id,
+                feedback.report_enc,
+                feedback.report,
+              )
+            : null;
+        const score = report?.totalScore ?? null;
         return {
           id: i.id,
           title: i.role,
