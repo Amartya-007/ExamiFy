@@ -290,3 +290,65 @@ No credential-class secrets found in any commit. Known non-credential findings:
 **CONDITIONALLY READY TO PUSH**
 
 All verification checks pass (211 tests, 0 audit vulnerabilities, TypeScript clean, build clean). No credential-class secrets found in source code, staged changes, or committed docs. The four Open Decisions above require owner input before or shortly after the first push, but none are blocking security issues.
+
+---
+
+## Final Sign-off
+
+**Date:** 2025-07-25  
+**HEAD SHA:** `e40585d59b0fde66f23ea23d017902b0c755fa84`
+
+### Commits Made (HEAD back to c3030620, exclusive)
+
+| Hash | Subject |
+|---|---|
+| `e40585d` | docs: pre-release audit REPORT.md and release verdict |
+| `7abc22e` | chore: add internal agent task documentation and audit artifacts |
+| `32f9e70` | chore: scripts, supabase config, baseline, and dependency updates |
+| `a0ac701` | refactor: core library module updates |
+| `9710d69` | refactor: component and instrumentation updates |
+| `3007d50` | refactor: app route and page updates |
+| `ef5ee44` | feat: AI spend migration — provider tables and admission functions |
+| `c5e0b2a` | docs: add public-facing SECURITY.md and CONTRIBUTING.md |
+| `72340ba` | chore: update env templates and skills lock |
+| `20a67c0` | docs: add CHANGELOG |
+| `0c34a98` | docs: update README with public setup instructions |
+| `c08a785` | docs: architecture, billing, security, and operations documentation |
+| `6ecc98d` | ci: GitHub Actions workflows and Dependabot configuration |
+| `20f7f8b` | test: comprehensive test suite expansion |
+| `2fbc9be` | feat: error boundary pages for all app layouts |
+| `a330da6` | feat: operations dashboard and admin tooling |
+| `0a45af0` | feat: public marketing pages and sitemap |
+| `a46bfe9` | feat: data export and account management |
+| `38e1240` | feat: health check and readiness endpoint |
+| `7628581` | feat: billing reliability — delivery leases and idempotency |
+| `d344eb9` | security: application-level AES-256-GCM field encryption |
+| `e285188` | feat: MFA enrollment and assurance level enforcement |
+| `0a9f027` | feat: AI spend tracking and policy enforcement |
+| `fb48814` | feat: voice interview agent worker improvements |
+| `3248418` | security: sanitize Windows machine paths from public documentation |
+| `df7f2b3` | feat: add AI policy example template and graceful local override fallback |
+| `65c5f5e` | security: harden .gitignore and untrack sensitive files |
+
+**Total new commits:** 27
+
+### Review Verdict
+
+**APPROVED** (from `review.json`)
+
+Findings acknowledged:
+1. **Author Gmail in commit metadata** — `amartya1820@gmail.com` is the author email on all 75 commits and will appear in GitHub's commit history and contributor graph. Run `git config user.email <github-noreply>` before the first push. Rewriting the 27 new commits before anyone else clones is feasible but requires owner approval.
+2. **Agent task files bundle two tasks in one commit** — `7abc22e` includes both `voice-interview-fix-2025/` and `pre-release-audit-2025-07-25/` task files in one commit, inconsistent with the single-concern commit discipline applied elsewhere. No security risk. Accept as-is or split before push — owner decision.
+
+### Remaining Manual Actions Before Pushing
+
+1. **Configure git author email** before creating new commits: `git config user.email "<username>@users.noreply.github.com"` to use the GitHub-provided noreply address.
+2. **Decide on the author-email rewrite** for the 27 new commits (feasible pre-push; requires force-push after and owner approval).
+3. **Decide whether to split commit `7abc22e`** into separate agent-task commits.
+4. **Create the GitHub repository** (private initially recommended).
+5. **Enable GitHub secret scanning** in repository Settings → Security → Secret scanning.
+6. **Enable Dependabot alerts** in repository Settings → Security → Dependabot.
+7. **Set up GitHub Actions secrets** for CI — add all required env vars from `.env.example` as repository secrets.
+8. **Apply pending database migrations** per `docs/production-readiness/TRACKER.md` before first production deployment.
+9. **Install `betterleaks`** locally so the pre-commit hook runs the full secret scan (see `secret-scanning.yml` for the pinned binary SHA).
+10. **Decide on LICENSE** before first public push.
