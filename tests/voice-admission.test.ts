@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { randomBytes, randomUUID } from "node:crypto";
-import policy from "../lib/ai-policy.local.json";
+import policy from "./fixtures/ai-policy.fixture.json";
 import { POST } from "../app/api/internal/voice/[id]/route";
 
 for (const state of ["unassigned", "assigned", "lost race"]) {

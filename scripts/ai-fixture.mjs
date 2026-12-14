@@ -1,6 +1,7 @@
 import { createServer } from "node:http";
 import { once } from "node:events";
-import localPolicy from "../lib/ai-policy.local.json" with { type: "json" };
+// Use the committed example policy so this script works without ai-policy.local.json.
+import localPolicy from "../lib/ai-policy.example.json" with { type: "json" };
 
 export const fixturePolicy = JSON.stringify({ ...localPolicy, fallback: false });
 
