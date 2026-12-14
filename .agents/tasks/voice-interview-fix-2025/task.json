@@ -1,0 +1,7 @@
+{
+  "task_id": "task-voice-interview-fix-2025",
+  "task_description": "Fix ExamiFy voice interview 503->409 failure sequence. Root cause: 5-minute voice credit expiry races with LiveKit job dispatch latency. Secondary: stale attempt left in ended state blocks retry. Add structured error logging and regression tests.",
+  "status": "pending",
+  "feature_order": ["FEAT-001", "FEAT-002", "FEAT-003"],
+  "blocked_reason": null
+}

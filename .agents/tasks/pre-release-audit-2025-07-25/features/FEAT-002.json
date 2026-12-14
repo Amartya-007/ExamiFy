@@ -1,0 +1,34 @@
+{
+  "id": "FEAT-002",
+  "type": "feat",
+  "description": "Public release documentation and preventive controls. Create SECURITY.md and CONTRIBUTING.md at the repo root, add the dependency-audit.yml workflow, add an env-file tracking check to quality.yml, install the pre-commit git hook, and produce REPORT.md Phases 7–9. Independent of FEAT-001's doc fixes but should run after FEAT-001 so REPORT.md from Phase 1–6 already exists to append to.",
+  "status": "pending",
+  "steps": [
+    "1. Run dependency audits and document results: 'cd e:\\ExamiFy && npm audit --audit-level=high' and 'npm --prefix agent audit --audit-level=high'. Record exit codes and output. Check for server-only module imports from client components: search components/ and app/ files with 'use client' for imports from lib/db, lib/billing/server, lib/ai. Document all findings. Write REPORT.md Phase 7.",
+    "2. Create e:\\ExamiFy\\SECURITY.md as a new public-facing security policy (not a copy of docs/security/SECURITY.md which is an internal technical guide). Content: how to report a vulnerability (use GitHub private security advisories at the repo URL), what to include, acknowledgement within 72 hours SLA, out-of-scope items (DoS, rate-limiting, issues requiring physical access), note about rotating credentials before disclosure. Under 60 lines. No machine paths, no Supabase project IDs, no private emails.",
+    "3. Create e:\\ExamiFy\\CONTRIBUTING.md. Content: local setup steps (clone, copy env templates, fill credentials referencing docs/operations/ENVIRONMENT_VARIABLES.md, npm ci, npm --prefix agent ci, npm run db:push, npm run dev + npm run agent:dev in separate terminals), running tests (npm test), running lint+typecheck (npm run lint && npm run typecheck), PR submission (reference .github/pull_request_template.md), note that secrets must never be committed and that the pre-commit hook must be installed (see step 4). Under 80 lines. No Windows absolute paths.",
+    "4. Create .git/hooks/pre-commit with content: '#!/bin/sh\\nnode scripts/scan-secrets.mjs'. This runs the existing betterleaks-based scanner before every commit. Document the installation step in CONTRIBUTING.md (already done in step 3). Note: .git/hooks/ is not committed to the repository — document in CONTRIBUTING.md that developers must run this setup manually or via 'npm run secrets:init'.",
+    "5. Create .github/workflows/dependency-audit.yml: a dedicated workflow that runs on push, pull_request, and weekly schedule (Monday 08:00 UTC cron '0 8 * * 1'). Steps: checkout (persist-credentials: false), setup-node 26.7.0, 'npm ci --ignore-scripts', 'npm audit --audit-level=high', 'npm --prefix agent ci --ignore-scripts', 'npm --prefix agent audit --audit-level=high'. Use the same pinned action SHAs as quality.yml: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803, actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38. Set permissions: contents: read.",
+    "6. Add an env-file tracking check step to .github/workflows/quality.yml, immediately after the checkout step (before the setup-node step). The step name is 'Verify no env files are tracked'. Run: 'if git ls-files | grep -E \"\\.env($|\\.[^e])\" | grep -v \"\\.env\\.example$\"; then echo \"ERROR: a .env file is tracked by git\"; exit 1; fi'. This catches accidental 'git add .env.local' before CI builds proceed.",
+    "7. Write REPORT.md Phases 7–9 sections: Phase 7 with npm audit output and client-bundle check results. Phase 8 listing the two new docs created and confirming README/AGENTS.md are clean. Phase 9 with the files created and the documentation of the pre-commit hook installation step."
+  ],
+  "acceptance_criteria": [
+    "e:\\ExamiFy\\SECURITY.md exists and 'Select-String \"E:\\\\\\\\|D:\\\\\\\\|amartya|@gmail\\.com|supabase\\.co/project\" SECURITY.md' returns no results",
+    "e:\\ExamiFy\\CONTRIBUTING.md exists and passes the same private-info check",
+    ".git/hooks/pre-commit exists and contains 'node scripts/scan-secrets.mjs'",
+    ".github/workflows/dependency-audit.yml exists and passes 'npx js-yaml dependency-audit.yml' or similar YAML parse check",
+    ".github/workflows/quality.yml contains the env-file tracking check step",
+    "REPORT.md Phases 7–9 sections are populated with actual command output and findings"
+  ],
+  "verification": [
+    "cd e:\\ExamiFy && npm audit --audit-level=high; echo \"Exit: $LASTEXITCODE\"",
+    "cd e:\\ExamiFy && npm --prefix agent audit --audit-level=high; echo \"Exit: $LASTEXITCODE\"",
+    "Test-Path e:\\ExamiFy\\SECURITY.md",
+    "Test-Path e:\\ExamiFy\\CONTRIBUTING.md",
+    "Test-Path e:\\ExamiFy\\.git\\hooks\\pre-commit",
+    "Test-Path e:\\ExamiFy\\.github\\workflows\\dependency-audit.yml",
+    "cd e:\\ExamiFy && Select-String 'env-file' .github\\workflows\\quality.yml | Measure-Object | Select-Object -ExpandProperty Count"
+  ],
+  "blocked_reason": null,
+  "findings": ""
+}

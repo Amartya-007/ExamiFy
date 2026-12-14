@@ -1,0 +1,7 @@
+{
+  "task_id": "task-pre-release-audit-2025-07-25",
+  "task_description": "Make ExamiFy clean, secure, and suitable for public GitHub publication: scan secrets, harden gitignore, fix tracked doc files containing local paths, add SECURITY.md and CONTRIBUTING.md, add pre-commit hook, add dependency-audit workflow, run full verification suite, and produce a structured final report with release verdict.",
+  "status": "pending",
+  "feature_order": ["FEAT-001", "FEAT-002", "FEAT-003"],
+  "blocked_reason": null
+}

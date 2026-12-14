@@ -1,0 +1,33 @@
+{
+  "id": "FEAT-001",
+  "type": "chore",
+  "description": "Secret scanning, gitignore hardening, and tracked-file cleanup. Run the full secret scan (working tree + all 49 commits), fix the two tracked doc files containing local Windows paths, harden .gitignore with missing patterns, and produce Phase 1–6 of the REPORT.md.",
+  "status": "pending",
+  "steps": [
+    "1. Run the secret scanner: 'node scripts/scan-secrets.mjs' (working tree) and 'node scripts/scan-secrets.mjs --history' (all commits). If betterleaks is not on PATH, perform the PowerShell fallback scan described in plan.md Phase 3 — scan non-node_modules .ts/.tsx/.js/.mjs/.json/.md/.toml files for: eyJ[A-Za-z0-9_-]{20,}, sbp_[A-Za-z0-9]{30,}, rzp_live_[A-Za-z0-9]+, AIzaSy[A-Za-z0-9_-]{33}, sk-proj-[A-Za-z0-9_-]+, postgres://[^@]+@. For history scan: git log --all -G '<pattern>' for each pattern, printing only commit hash and filename. NEVER print matched values. Record exit codes and any findings (redacted) in REPORT.md Phase 3 section.",
+    "2. Fix local Windows paths in CODEX_EVIDENCE_PACK.md (tracked, committed in b5a61eb): on line ~7 replace the text 'at `E:\\ExamiFy`' with 'at the repository root' and remove the clause 'The original project at `D:\\Examify-main` was treated as a read-only behavior reference.' from that sentence. Keep all other content unchanged.",
+    "3. Fix local Windows paths in .agents/tasks/migration-reconciliation-report-v2.md (tracked, committed in 9b09b06): replace the three occurrences of 'Path: `E:\\ExamiFy\\supabase\\migrations\\<filename>`' with 'Path: `supabase/migrations/<filename>`' (use the actual filenames already in the doc).",
+    "4. Harden .gitignore: add a '.vscode/*' / '!.vscode/extensions.json' block. Verify 'tsconfig.tsbuildinfo' is already covered by the existing '*.tsbuildinfo' pattern using 'git check-ignore -v tsconfig.tsbuildinfo'. Verify 'docs/assemblyai-peter.wav' is covered by the existing '/docs/assemblyai-*.wav' pattern using 'git check-ignore -v docs/assemblyai-peter.wav'. Add any missing patterns. Do NOT yet add CODEX_EVIDENCE_PACK.md, CHANGELOG.md, or skills-lock.json to .gitignore (pending open decision in REPORT.md).",
+    "5. Enumerate deleted files: 'git log --all --diff-filter=D --name-only --pretty=format:\"%H %s\"' and check whether any deleted file name suggests credentials. For each suspicious name, run 'git show <last-commit-before-deletion>:<path>' and check for secret patterns. Document findings.",
+    "6. Write REPORT.md sections for Phases 1–6 at e:\\ExamiFy\\.agents\\tasks\\pre-release-audit-2025-07-25\\REPORT.md. Phase 1: file classification table. Phase 2: removal/gitignore actions taken. Phase 3: scan results (exit codes, any findings redacted). Phase 4: config audit results and doc fixes applied. Phase 5: gitignore changes made and check-ignore results. Phase 6: history audit results, deleted-file check, and documentation of open decisions (do NOT rewrite history without user approval)."
+  ],
+  "acceptance_criteria": [
+    "node scripts/scan-secrets.mjs exits 0 OR any findings are documented with redacted fingerprints and no actual values are printed",
+    "node scripts/scan-secrets.mjs --history exits 0 OR findings are documented and execution halted pending user approval",
+    "'Select-String \"E:\\\\\\\\|D:\\\\\\\\\" e:\\ExamiFy\\CODEX_EVIDENCE_PACK.md' returns no results",
+    "'Select-String \"E:\\\\\\\\\" e:\\ExamiFy\\.agents\\tasks\\migration-reconciliation-report-v2.md' returns no results",
+    "'git check-ignore -v .vscode/settings.json' prints a matching rule",
+    "'git check-ignore -v tsconfig.tsbuildinfo' prints a matching rule",
+    "REPORT.md exists and Phases 1–6 sections are populated with actual findings and command output"
+  ],
+  "verification": [
+    "cd e:\\ExamiFy && node scripts/scan-secrets.mjs; echo \"Exit: $LASTEXITCODE\"",
+    "cd e:\\ExamiFy && node scripts/scan-secrets.mjs --history; echo \"Exit: $LASTEXITCODE\"",
+    "cd e:\\ExamiFy && git check-ignore -v .vscode/settings.json",
+    "cd e:\\ExamiFy && git check-ignore -v tsconfig.tsbuildinfo",
+    "cd e:\\ExamiFy && git check-ignore -v docs/assemblyai-peter.wav",
+    "cd e:\\ExamiFy && Select-String 'E:\\\\|D:\\\\' .agents\\tasks\\migration-reconciliation-report-v2.md | Measure-Object | Select-Object -ExpandProperty Count"
+  ],
+  "blocked_reason": null,
+  "findings": ""
+}

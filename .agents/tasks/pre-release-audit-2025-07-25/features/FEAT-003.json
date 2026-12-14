@@ -1,0 +1,31 @@
+{
+  "id": "FEAT-003",
+  "type": "chore",
+  "description": "Full verification suite, complete REPORT.md, and release verdict. Runs after FEAT-001 and FEAT-002 so all file changes are in place. Executes the Phase 10 verification suite, completes the REPORT.md with all 12 phase sections and the four Open Decisions, and writes the review.json gate file with the release verdict.",
+  "status": "pending",
+  "steps": [
+    "1. Run the full verification suite from e:\\ExamiFy in order. Record command, exit code, and last 20 lines of output for each: (a) npm ci, (b) npm --prefix agent ci, (c) npm run typecheck, (d) npm run lint, (e) npm test, (f) npm run agent:build, (g) npm run build, (h) npm run secrets:audit, (i) npm run crypto:restore-check, (j) node docs/production-readiness/verify-routing.mjs. Mark each as PASS, FAIL, or SKIPPED (with reason). Do NOT run: npm run check (needs live server), npm run db:push (mutates DB), scripts/check-hosted.mjs, any voice/payment scripts.",
+    "2. If any check FAILs due to a change made in FEAT-001 or FEAT-002 (e.g., a modified workflow file breaks YAML parse, or a doc edit breaks a test), fix the root cause in the relevant file. Do not make changes unrelated to FEAT-001/FEAT-002 artifacts.",
+    "3. Complete all remaining REPORT.md sections that were not filled in by FEAT-001/FEAT-002: Phase 10 (verification results with actual command output), Phase 11 (summary), Phase 12 (verdict). Also verify the Open Decisions section is complete with all four items: License (missing, needs owner decision), Git history rewrite (Windows paths in 2 commits — not credentials, remediation plan documented, await approval), Internal tracking files (CODEX_EVIDENCE_PACK.md / CHANGELOG.md — recommend gitignore-and-untrack, await approval), Author email in commits (<owner-email-redacted> — normal, no action required unless owner requests).",
+    "4. Write review.json at e:\\ExamiFy\\.agents\\tasks\\pre-release-audit-2025-07-25\\review.json. Set verdict to 'CONDITIONALLY_READY' if all checks pass and no blocking secrets were found, 'NOT_READY_TO_PUSH' if any check fails or secrets requiring rotation were found. The JSON must have: verdict (string), date (ISO 8601), head (string 'c3030620'), blocking_issues (array of strings — empty if none), open_decisions (array of strings), phases_verified (array of ints 1–12)."
+  ],
+  "acceptance_criteria": [
+    "npm test exits 0 (all tests pass)",
+    "npm run build exits 0",
+    "npm run typecheck exits 0",
+    "npm run lint exits 0",
+    "npm run agent:build exits 0",
+    "REPORT.md contains all 12 phase sections with actual command output in Phase 10",
+    "review.json exists at e:\\ExamiFy\\.agents\\tasks\\pre-release-audit-2025-07-25\\review.json and is valid JSON with 'verdict' key set to either 'CONDITIONALLY_READY' or 'NOT_READY_TO_PUSH'"
+  ],
+  "verification": [
+    "cd e:\\ExamiFy && npm test; echo \"Exit: $LASTEXITCODE\"",
+    "cd e:\\ExamiFy && npm run build; echo \"Exit: $LASTEXITCODE\"",
+    "cd e:\\ExamiFy && npm run typecheck; echo \"Exit: $LASTEXITCODE\"",
+    "cd e:\\ExamiFy && npm run lint; echo \"Exit: $LASTEXITCODE\"",
+    "cd e:\\ExamiFy && npm run agent:build; echo \"Exit: $LASTEXITCODE\"",
+    "Get-Content e:\\ExamiFy\\.agents\\tasks\\pre-release-audit-2025-07-25\\review.json | ConvertFrom-Json | Select-Object verdict"
+  ],
+  "blocked_reason": null,
+  "findings": ""
+}
