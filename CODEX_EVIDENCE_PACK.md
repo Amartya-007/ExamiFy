@@ -4,7 +4,7 @@ Updated: 2026-11-26
 
 ## Project
 
-Fresh Next.js 16.4.6 and TypeScript project at `E:\ExamiFy`. The original project at `D:\Examify-main` was treated as a read-only behavior reference. The UI is not integrated yet; integration waits for the selected PR #2 design commit. The attached requirements are in `docs/examify_backend_spec_prompt.md`.
+Fresh Next.js 16.4.6 and TypeScript project at the repository root. A read-only reference copy was used for behavior reference during early development. The UI is not integrated yet; integration waits for the selected PR #2 design commit. The attached requirements are in `docs/examify_backend_spec_prompt.md`.
 
 ## Implemented
 
