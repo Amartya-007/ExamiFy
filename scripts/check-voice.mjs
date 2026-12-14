@@ -26,17 +26,246 @@ try {
   await page.route(fixture.href, (route) =>
     route.fulfill({
       contentType: "text/html",
-      body: `<!doctype html><html lang="en"><title>ExamiFy voice check</title>
-    <main><h1>Voice integration check</h1>
-    <form id="login"><label>Email <input name="email" type="email" required></label>
-    <label>Password <input name="password" type="password" required></label>
-    <button>Sign in</button></form>
-    <p><button id="create" disabled>Create five questions</button> <button id="setup" disabled>Set up by voice</button></p>
-    <label>Interview ID <input id="interview"></label> <button id="practice" disabled>Practice</button>
-    <button id="mute" disabled>Mute</button> <button id="end" disabled>End call</button>
-    <button id="play" disabled>Enable playback</button>
-    <button id="report" disabled>Check result / retry scoring</button>
-    <pre id="status" role="status">Sign in with a confirmed test account.</pre><div id="audio"></div></main></html>`,
+      body: `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>ExamiFy — Voice Integration Check</title>
+<style>
+  :root {
+    color-scheme: dark;
+    --bg: #0c101d;
+    --surface: #12182b;
+    --card: #161d33;
+    --border: rgba(165, 180, 252, 0.14);
+    --input-border: rgba(165, 180, 252, 0.22);
+    --fg: #f1f5ff;
+    --muted: #9aa7c7;
+    --brand: #6384ff;
+    --magic: linear-gradient(135deg, #38bdf8 0%, #6366f1 52%, #8b5cf6 100%);
+    --destructive: #e5484d;
+    --success: #30d188;
+    --ring: rgba(99, 132, 255, 0.45);
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    min-height: 100vh;
+    font-family: "Instrument Sans", ui-sans-serif, system-ui, -apple-system, sans-serif;
+    background:
+      radial-gradient(900px 420px at 15% -10%, rgba(56, 189, 248, 0.14), transparent 60%),
+      radial-gradient(800px 420px at 88% -8%, rgba(139, 92, 246, 0.16), transparent 60%),
+      var(--bg);
+    color: var(--fg);
+    padding: 32px 20px 48px;
+  }
+  main {
+    max-width: 820px;
+    margin: 0 auto;
+    display: grid;
+    gap: 20px;
+  }
+  .header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+  }
+  .brand-row {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+  }
+  .logo {
+    width: 36px;
+    height: 36px;
+    border-radius: 10px;
+    background: var(--magic);
+    display: grid;
+    place-items: center;
+    font-weight: 700;
+    color: #fff;
+    font-size: 16px;
+    box-shadow: 0 8px 24px -8px rgba(99, 102, 241, 0.7);
+  }
+  h1 {
+    margin: 0;
+    font-size: 22px;
+    font-weight: 700;
+    letter-spacing: -0.02em;
+  }
+  .subtitle {
+    margin: 2px 0 0;
+    font-size: 13px;
+    color: var(--muted);
+  }
+  .card {
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 16px;
+    padding: 20px;
+    box-shadow: 0 18px 40px -24px rgba(0, 0, 0, 0.7);
+  }
+  .card-title {
+    margin: 0 0 14px;
+    font-size: 13px;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    color: var(--muted);
+  }
+  form#login {
+    display: grid;
+    grid-template-columns: 1fr 1fr auto;
+    gap: 12px;
+    align-items: end;
+  }
+  @media (max-width: 680px) {
+    form#login { grid-template-columns: 1fr; }
+  }
+  label {
+    display: grid;
+    gap: 6px;
+    font-size: 13px;
+    font-weight: 500;
+    color: var(--muted);
+  }
+  input {
+    height: 42px;
+    width: 100%;
+    border-radius: 10px;
+    border: 1px solid var(--input-border);
+    background: var(--surface);
+    color: var(--fg);
+    padding: 0 13px;
+    font-size: 14px;
+    outline: none;
+    transition: border-color 0.15s, box-shadow 0.15s;
+  }
+  input:focus {
+    border-color: var(--brand);
+    box-shadow: 0 0 0 3px var(--ring);
+  }
+  button {
+    height: 42px;
+    padding: 0 16px;
+    border-radius: 10px;
+    border: 1px solid var(--border);
+    background: #232c49;
+    color: var(--fg);
+    font-size: 14px;
+    font-weight: 600;
+    cursor: pointer;
+    transition: transform 0.08s, filter 0.15s, background-color 0.15s, opacity 0.15s;
+    white-space: nowrap;
+  }
+  button:hover:not(:disabled) {
+    filter: brightness(1.1);
+  }
+  button:active:not(:disabled) {
+    transform: translateY(1px);
+  }
+  button:disabled {
+    opacity: 0.42;
+    cursor: not-allowed;
+  }
+  button.primary {
+    background: var(--magic);
+    border-color: transparent;
+    color: #fff;
+    box-shadow: 0 8px 22px -10px rgba(99, 102, 241, 0.8);
+  }
+  button.destructive {
+    background: var(--destructive);
+    border-color: transparent;
+    color: #fff;
+  }
+  button.outline {
+    background: transparent;
+    border-color: var(--input-border);
+  }
+  .row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px;
+    align-items: end;
+  }
+  .grow { flex: 1 1 260px; }
+  .divider {
+    height: 1px;
+    background: var(--border);
+    margin: 16px 0;
+  }
+  pre#status {
+    margin: 0;
+    padding: 16px;
+    border-radius: 12px;
+    border: 1px solid var(--border);
+    background: var(--surface);
+    color: #d8e2ff;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 13px;
+    line-height: 1.55;
+    white-space: pre-wrap;
+    word-break: break-word;
+    max-height: 360px;
+    overflow: auto;
+  }
+</style>
+</head>
+<body>
+  <main>
+    <div class="header">
+      <div class="brand-row">
+        <div class="logo">E</div>
+        <div>
+          <h1>Voice integration check</h1>
+          <p class="subtitle">ExamiFy LiveKit room, setup, practice, and encrypted transcript verification</p>
+        </div>
+      </div>
+    </div>
+
+    <section class="card">
+      <h2 class="card-title">1. Authenticate</h2>
+      <form id="login">
+        <label>Email <input name="email" type="email" placeholder="candidate@example.com" required /></label>
+        <label>Password <input name="password" type="password" placeholder="••••••••" required /></label>
+        <button type="submit" class="primary">Sign in</button>
+      </form>
+    </section>
+
+    <section class="card">
+      <h2 class="card-title">2. Prepare Interview</h2>
+      <div class="row">
+        <button id="create" class="outline" disabled>Create five questions</button>
+        <button id="setup" class="outline" disabled>Set up by voice</button>
+      </div>
+      <div class="divider"></div>
+      <div class="row">
+        <label class="grow">Interview ID <input id="interview" placeholder="UUID created above or pasted here" /></label>
+        <button id="practice" class="primary" disabled>Practice</button>
+      </div>
+    </section>
+
+    <section class="card">
+      <h2 class="card-title">3. Live Call Controls &amp; Scoring</h2>
+      <div class="row">
+        <button id="mute" class="outline" disabled>Mute</button>
+        <button id="end" class="destructive" disabled>End call</button>
+        <button id="play" class="outline" disabled>Enable playback</button>
+        <button id="report" disabled>Check result / retry scoring</button>
+      </div>
+    </section>
+
+    <section class="card">
+      <h2 class="card-title">Live Status &amp; Transcript / Report Output</h2>
+      <pre id="status" role="status">Sign in with a confirmed test account.</pre>
+      <div id="audio"></div>
+    </section>
+  </main>
+</body>
+</html>`,
     }),
   );
   await page.goto(fixture.href);

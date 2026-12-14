@@ -1,5 +1,8 @@
 import { createServer } from "node:http";
 import { once } from "node:events";
+import localPolicy from "../lib/ai-policy.local.json" with { type: "json" };
+
+export const fixturePolicy = JSON.stringify({ ...localPolicy, fallback: false });
 
 const categories = [
   "Communication Skills",
@@ -36,6 +39,10 @@ export async function startAiFixture() {
             }
           : {
               totalScore: 75,
+              evidence: JSON.parse(body.input)
+                .transcript.find((t) => t.role === "user" && t.content.trim())
+                .content.trim()
+                .slice(0, 80),
               rubric: Object.fromEntries(
                 categories.map((category) => [
                   category,

@@ -6,7 +6,7 @@ import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { setTimeout as delay } from "node:timers/promises";
 import { createClient } from "@supabase/supabase-js";
-import { startAiFixture } from "./ai-fixture.mjs";
+import { fixturePolicy, startAiFixture } from "./ai-fixture.mjs";
 
 let voiceFixture;
 if (process.argv.includes("--voice")) {
@@ -45,11 +45,14 @@ const server = spawn(process.execPath, ["node_modules/next/dist/bin/next", "star
       LIVEKIT_AGENT_NAME: voiceAgentName,
     }),
     ...(process.argv.includes("--expect-ai-unavailable") && {
+      AI_POLICY_JSON: fixturePolicy,
       OPENAI_API_KEY: "",
       GEMINI_API_KEY: "",
     }),
     ...(fixture && {
       OPENAI_BASE_URL: fixture.url,
+      AI_POLICY_JSON: fixturePolicy,
+      GEMINI_API_KEY: "",
       OPENAI_API_KEY: "isolated-test-fixture",
     }),
   },
@@ -235,6 +238,7 @@ try {
         p_owner: user.id,
         p_id: attemptId,
         p_operation: "voice",
+        p_cost: 6,
       })
     ).data,
     true,
@@ -263,7 +267,7 @@ try {
     });
     assert.ok(r.ok, `Worker ${body.action}: ${r.status} ${await r.text()}`);
   }
-  await workerCall({ action: "open" });
+  await workerCall({ action: "open", provider: "openai", model: "gpt-realtime" });
   await json(`/api/attempts/${attemptId}`, "PATCH", {
     scratchpad: "Hosted scratchpad persistence test",
   });
@@ -290,7 +294,7 @@ try {
   assert.ok(results.some((r) => r.status === "completed"));
   assert.equal((await rows("feedback", attemptId, "attempt_id")).length, 1);
   assert.equal((await json(`/api/interviews/${interview.id}/feedback`)).skills.length, 5);
-  assert.equal((await json("/api/credits")).available, 17);
+  assert.equal((await json("/api/credits")).available, 14);
   const pdf = await request(`/api/interviews/${interview.id}/feedback/export`);
   assert.equal(pdf.status, 200, "PDF export");
   assert.equal(pdf.headers.get("content-type"), "application/pdf");
@@ -301,7 +305,7 @@ try {
     "%PDF-",
   );
   const billing = await json("/api/billing/balance");
-  assert.deepEqual([billing.credits, billing.plan], [17, "free"]);
+  assert.deepEqual([billing.credits, billing.plan], [14, "free"]);
   const nextPassword = randomUUID() + "!a2";
   assert.equal(
     (
@@ -397,9 +401,9 @@ try {
         (await json(`/api/attempts/${liveAttempt.id}`)).scratchpad,
         "Live browser notes persisted",
       );
-      assert.equal((await json("/api/credits")).available, 15);
+      assert.equal((await json("/api/credits")).available, 8);
       console.log(
-        "LIVE VOICE PASS: actual LiveKit room, isolated Gemini Live worker, synthetic microphone candidate plus assistant turns, UI scratchpad saved, end-call grading and hosted feedback, two additional consumed credits.",
+        "LIVE VOICE PASS with a LiveKit room, isolated Gemini Live worker, synthetic microphone, saved scratchpad, grading, feedback and six additional credits consumed.",
       );
     } finally {
       await chrome.close();
@@ -432,22 +436,23 @@ try {
       admin.rpc("reserve_ai_credit", {
         p_owner: other.data.user.id,
         p_id: randomUUID(),
-        p_operation: "questions",
+        p_operation: "voice",
+        p_cost: 1,
       }),
     ),
   );
   assert.equal(reserve.filter((r) => r.data === true).length, 20);
   for (const r of reserve) assert.equal(r.error, null);
   await json("/api/auth/signin", "POST", { email: otherEmail, password });
-  const exhausted = await request("/api/interviews", "POST", {
-    role: "Developer",
-    level: "Junior",
-    focus: "Mixed",
-    questionCount: 3,
-    techStack: [],
-    source: "form",
+  // Question generation is free. Test exhaustion on a paid operation before provider dispatch.
+  const exhausted = await admin.rpc("reserve_ai_credit", {
+    p_owner: other.data.user.id,
+    p_id: randomUUID(),
+    p_operation: "voice",
+    p_cost: 6,
   });
-  assert.equal(exhausted.status, 402);
+  assert.equal(exhausted.error, null);
+  assert.equal(exhausted.data, false);
   assert.equal((await json("/api/credits")).available, 0);
   assert.equal((await rows("interviews", other.data.user.id)).length, 0);
   // Another signed-in user cannot read the first user's attempt, report or PDF through the app.

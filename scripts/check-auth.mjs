@@ -6,7 +6,7 @@ import { randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { createServer } from "node:net";
 import { setTimeout as delay } from "node:timers/promises";
-import { startAiFixture } from "./ai-fixture.mjs";
+import { fixturePolicy, startAiFixture } from "./ai-fixture.mjs";
 import { createClient } from "@supabase/supabase-js";
 
 const stackArgs = process.env.EXAMIFY_AUTH_TEST_WORKDIR
@@ -67,8 +67,15 @@ const server = spawn(
         AGENT_CALLBACK_SECRET: callbackFixtureSecret,
       }),
       ...(agentName && { LIVEKIT_AGENT_NAME: agentName }),
+      ...(process.argv.includes("--expect-ai-unavailable") && {
+        AI_POLICY_JSON: fixturePolicy,
+        OPENAI_API_KEY: "",
+        GEMINI_API_KEY: "",
+      }),
       ...(fixture && {
         OPENAI_BASE_URL: fixture.url,
+        AI_POLICY_JSON: fixturePolicy,
+        GEMINI_API_KEY: "",
         OPENAI_API_KEY: "examify-local-response-fixture",
       }),
     },
@@ -293,9 +300,9 @@ try {
         assert.equal(details.focus, "Mixed");
         assert.equal(details.questionCount, 5);
         const ledger = await page.request.get(origin + "/api/credits");
-        assert.equal((await ledger.json()).available, 18);
+        assert.equal((await ledger.json()).available, 20);
         console.log(
-          "Live voice setup passed: spoken brief, tool call, linked five-question interview, and two settled credits.",
+          "Live voice setup passed with a linked five-question interview and no setup charge.",
         );
       } else if (voiceMode) {
         const id = randomUUID();
@@ -351,14 +358,14 @@ try {
           assert.equal(feedback.status(), 200);
           assert.equal((await feedback.json()).skills.length, 5);
           const ledger = await page.request.get(origin + "/api/credits");
-          assert.equal((await ledger.json()).available, 18);
+          assert.equal((await ledger.json()).available, 14);
           console.log(
-            "Live practice passed: assistant and synthetic candidate turns, final transcript, feedback, and two settled credits.",
+            "Live practice passed with a transcript, feedback and six credits for three questions.",
           );
         }
         await page.goto(origin + "/interview");
         console.log(
-          "Gemini Live and LiveKit browser check passed: real assistant turn and one settled voice credit.",
+          "Gemini Live and LiveKit browser check passed with a settled practice reservation.",
         );
       }
       const account = page.getByRole("button", { name: /Test Candidate/ });
@@ -452,7 +459,8 @@ try {
     assert.equal(response.status, 200);
     return response.json();
   };
-  assert.equal((await balance()).available, voiceMode ? (microphoneFixture ? 18 : 19) : 20);
+  const expectedBalance = voiceMode && !liveSetup ? 14 : 20;
+  assert.equal((await balance()).available, expectedBalance);
   if (setupFixture) {
     const start = await request("/api/voice", "POST", { mode: "setup" });
     assert.equal(start.status, 200);
@@ -469,10 +477,18 @@ try {
         },
         body: JSON.stringify(payload),
       });
-    assert.equal((await workerCall(worker, { action: "open" })).status, 200);
+    assert.equal(
+      (await workerCall(worker, { action: "open", provider: "openai", model: "gpt-realtime" }))
+        .status,
+      200,
+    );
     const turns = [{ role: "assistant", content: "What role are you preparing for?" }];
     assert.equal((await workerCall(worker, { action: "checkpoint", turns })).status, 200);
-    assert.equal((await workerCall(replacement, { action: "open" })).status, 200);
+    assert.equal(
+      (await workerCall(replacement, { action: "open", provider: "openai", model: "gpt-realtime" }))
+        .status,
+      200,
+    );
     const setup = {
       action: "setup",
       spec: {
@@ -494,10 +510,10 @@ try {
     const attempt = await (await request("/api/attempts/" + id)).json();
     assert.equal(attempt.interview_id, id);
     assert.ok(attempt.ended_at);
-    assert.equal((await balance()).available, 18);
+    assert.equal((await balance()).available, 20);
     assert.deepEqual(fixture.calls, { questions: 1, feedback: 0 });
     console.log(
-      "Voice setup worker API passed: stale lease rejected, one generation across retries, linked interview, and two settled credits.",
+      "Voice setup worker API passed with stale lease rejection, one generation across retries and no setup charge.",
     );
   }
   const unavailable = process.argv.includes("--expect-ai-unavailable");
@@ -520,7 +536,7 @@ try {
     } else {
       assert.equal(created.status, 201, "OpenAI questions and transactional credit settlement");
       const { id } = await created.json();
-      assert.equal((await balance()).available, 19);
+      assert.equal((await balance()).available, expectedBalance);
       const { questions } = await (await request("/api/interviews/" + id)).json();
       assert.equal(new Set(questions).size, 5);
       const attemptId = randomUUID();
@@ -553,12 +569,12 @@ try {
       const pdf = await request("/api/interviews/" + id + "/feedback/export");
       assert.equal(pdf.status, 200);
       assert.equal(pdf.headers.get("content-type"), "application/pdf");
-      assert.equal((await balance()).available, 18);
+      assert.equal((await balance()).available, expectedBalance);
       if (fixture) assert.deepEqual(fixture.calls, { questions: 1, feedback: 1 });
       console.log(
         "AI path passed (" +
           (fixture ? "loopback provider fixture" : "configured providers") +
-          "): 5 questions, 1 evaluation across 3 concurrent calls, PDF, and exactly 2 consumed credits.",
+          ") generated five questions, one evaluation across three concurrent calls and a PDF without an additional charge.",
       );
     }
   }

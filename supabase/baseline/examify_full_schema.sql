@@ -102,7 +102,9 @@ CREATE TABLE public.attempts (
     questions          TEXT[] NOT NULL DEFAULT '{}',
     transcript         JSONB NOT NULL DEFAULT '[]'
                        CHECK (JSONB_TYPEOF(transcript) = 'array'),
+    transcript_enc     JSONB,
     scratchpad         TEXT NOT NULL DEFAULT '',
+    scratchpad_enc     JSONB,
     created_at         TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     ended_at           TIMESTAMPTZ,
     -- Temporary lease that stops two workers grading the same attempt.
@@ -110,7 +112,29 @@ CREATE TABLE public.attempts (
     grading_started_at TIMESTAMPTZ,
     -- Voice worker currently assigned to the session.
     worker_id          UUID,
-    last_activity_at   TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    last_activity_at   TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    CONSTRAINT attempts_transcript_enc_format CHECK (
+        transcript_enc IS NULL OR (
+            JSONB_TYPEOF(transcript_enc) = 'object'
+            AND transcript_enc ->> 'v' = '1'
+            AND transcript_enc ->> 'alg' = 'A256GCM'
+            AND NULLIF(btrim(transcript_enc ->> 'kid'), '') IS NOT NULL
+            AND NULLIF(btrim(transcript_enc ->> 'iv'), '') IS NOT NULL
+            AND NULLIF(btrim(transcript_enc ->> 'tag'), '') IS NOT NULL
+            AND transcript_enc ? 'ct'
+        )
+    ),
+    CONSTRAINT attempts_scratchpad_enc_format CHECK (
+        scratchpad_enc IS NULL OR (
+            JSONB_TYPEOF(scratchpad_enc) = 'object'
+            AND scratchpad_enc ->> 'v' = '1'
+            AND scratchpad_enc ->> 'alg' = 'A256GCM'
+            AND NULLIF(btrim(scratchpad_enc ->> 'kid'), '') IS NOT NULL
+            AND NULLIF(btrim(scratchpad_enc ->> 'iv'), '') IS NOT NULL
+            AND NULLIF(btrim(scratchpad_enc ->> 'tag'), '') IS NOT NULL
+            AND scratchpad_enc ? 'ct'
+        )
+    )
 );
 COMMENT ON TABLE public.attempts IS
     'Interview sessions with transcript, grading lease and voice worker. Writes are backend only.';
@@ -122,7 +146,19 @@ COMMENT ON TABLE public.attempts IS
 CREATE TABLE public.feedback (
     attempt_id UUID PRIMARY KEY REFERENCES public.attempts ON DELETE CASCADE,
     report     JSONB NOT NULL,
-    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    report_enc JSONB,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    CONSTRAINT feedback_report_enc_format CHECK (
+        report_enc IS NULL OR (
+            JSONB_TYPEOF(report_enc) = 'object'
+            AND report_enc ->> 'v' = '1'
+            AND report_enc ->> 'alg' = 'A256GCM'
+            AND NULLIF(btrim(report_enc ->> 'kid'), '') IS NOT NULL
+            AND NULLIF(btrim(report_enc ->> 'iv'), '') IS NOT NULL
+            AND NULLIF(btrim(report_enc ->> 'tag'), '') IS NOT NULL
+            AND report_enc ? 'ct'
+        )
+    )
 );
 COMMENT ON TABLE public.feedback IS
     'One AI feedback report per attempt. Deleted with its attempt.';
@@ -628,9 +664,10 @@ $$;
 -- another worker took over. An existing report is never overwritten.
 -- Returns TRUE when the matching lease was released.
 CREATE FUNCTION public.finish_grading (
-    p_attempt UUID,
-    p_token   UUID,
-    p_report  JSONB
+    p_attempt    UUID,
+    p_token      UUID,
+    p_report     JSONB,
+    p_report_enc JSONB DEFAULT NULL
 )
 RETURNS BOOLEAN
 LANGUAGE sql
@@ -646,8 +683,10 @@ AS $$
         RETURNING id
     ),
     saved AS (
-        INSERT INTO public.feedback (attempt_id, report)
-        SELECT id, p_report FROM released WHERE p_report IS NOT NULL
+        INSERT INTO public.feedback (attempt_id, report, report_enc)
+        SELECT id, COALESCE(p_report, '{}'::jsonb), p_report_enc
+        FROM released
+        WHERE p_report IS NOT NULL OR p_report_enc IS NOT NULL
         ON CONFLICT (attempt_id) DO NOTHING
         RETURNING 1
     )
@@ -895,9 +934,10 @@ $$;
 -- token) when a report is saved. Raises if the credit is unavailable, which
 -- rolls the whole call back.
 CREATE FUNCTION public.finish_credited_grading (
-    p_attempt UUID,
-    p_token   UUID,
-    p_report  JSONB
+    p_attempt    UUID,
+    p_token      UUID,
+    p_report     JSONB,
+    p_report_enc JSONB DEFAULT NULL
 )
 RETURNS BOOLEAN
 LANGUAGE plpgsql
@@ -905,11 +945,11 @@ SECURITY INVOKER
 SET search_path = ''
 AS $$
 BEGIN
-    IF NOT public.finish_grading(p_attempt, p_token, p_report) THEN
+    IF NOT public.finish_grading(p_attempt, p_token, p_report, p_report_enc) THEN
         RETURN FALSE;
     END IF;
 
-    IF p_report IS NOT NULL
+    IF (p_report IS NOT NULL OR p_report_enc IS NOT NULL)
        AND (
            NOT EXISTS (
                SELECT 1
@@ -953,10 +993,12 @@ $$;
 --   It is released if the session ends before that.
 -- Repeating the end request for an ended session returns TRUE.
 CREATE FUNCTION public.checkpoint_credited_voice (
-    p_attempt UUID,
-    p_worker  UUID,
-    p_turns   JSONB,
-    p_end     BOOLEAN
+    p_attempt            UUID,
+    p_worker             UUID,
+    p_turns              JSONB,
+    p_end                BOOLEAN,
+    p_turns_enc          JSONB DEFAULT NULL,
+    p_has_assistant_turn BOOLEAN DEFAULT NULL
 )
 RETURNS BOOLEAN
 LANGUAGE plpgsql
@@ -965,7 +1007,8 @@ SET search_path = ''
 AS $$
 BEGIN
     UPDATE public.attempts
-    SET transcript = p_turns,
+    SET transcript = CASE WHEN p_turns_enc IS NOT NULL THEN '[]'::jsonb ELSE COALESCE(p_turns, '[]'::jsonb) END,
+        transcript_enc = COALESCE(p_turns_enc, transcript_enc),
         last_activity_at = NOW(),
         ended_at = CASE WHEN p_end THEN NOW() ELSE NULL END
     WHERE id = p_attempt
@@ -979,11 +1022,14 @@ BEGIN
         );
     END IF;
 
-    IF EXISTS (
-        SELECT 1
-        FROM jsonb_array_elements(p_turns) AS turn
-        WHERE turn ->> 'role' = 'assistant'
-          AND btrim(turn ->> 'content') <> ''
+    IF COALESCE(
+        p_has_assistant_turn,
+        EXISTS (
+            SELECT 1
+            FROM jsonb_array_elements(COALESCE(p_turns, '[]'::jsonb)) AS turn
+            WHERE turn ->> 'role' = 'assistant'
+              AND btrim(turn ->> 'content') <> ''
+        )
     ) THEN
         IF NOT public.settle_ai_credit(p_attempt, TRUE) THEN
             RAISE EXCEPTION 'Voice credit unavailable';
@@ -1888,7 +1934,7 @@ REVOKE ALL ON FUNCTION
     private.grant_signup_credits(),
     private.examify_sessions(UUID),
     public.claim_grading(UUID, UUID),
-    public.finish_grading(UUID, UUID, JSONB),
+    public.finish_grading(UUID, UUID, JSONB, JSONB),
     public.open_voice_job(UUID, UUID),
     public.reserve_ai_use(UUID, TEXT),
     public.ai_credit_balance(UUID),
@@ -1896,9 +1942,9 @@ REVOKE ALL ON FUNCTION
     public.settle_ai_credit(UUID, BOOLEAN),
     public.add_credit_grant(UUID, TEXT, TEXT, INTEGER, TEXT),
     public.save_credited_interview(UUID, JSONB),
-    public.finish_credited_grading(UUID, UUID, JSONB),
+    public.finish_credited_grading(UUID, UUID, JSONB, JSONB),
     public.open_credited_voice_job(UUID, UUID),
-    public.checkpoint_credited_voice(UUID, UUID, JSONB, BOOLEAN),
+    public.checkpoint_credited_voice(UUID, UUID, JSONB, BOOLEAN, JSONB, BOOLEAN),
     public.save_credited_voice_setup(UUID, UUID, UUID, JSONB),
     public.apply_payment(JSONB, TIMESTAMPTZ),
     public.sync_subscription(TEXT, UUID, TEXT, TEXT, TEXT, TIMESTAMPTZ, TIMESTAMPTZ),
@@ -1919,7 +1965,7 @@ FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION
     private.examify_sessions(UUID),
     public.claim_grading(UUID, UUID),
-    public.finish_grading(UUID, UUID, JSONB),
+    public.finish_grading(UUID, UUID, JSONB, JSONB),
     public.open_voice_job(UUID, UUID),
     public.reserve_ai_use(UUID, TEXT),
     public.ai_credit_balance(UUID),
@@ -1927,9 +1973,9 @@ GRANT EXECUTE ON FUNCTION
     public.settle_ai_credit(UUID, BOOLEAN),
     public.add_credit_grant(UUID, TEXT, TEXT, INTEGER, TEXT),
     public.save_credited_interview(UUID, JSONB),
-    public.finish_credited_grading(UUID, UUID, JSONB),
+    public.finish_credited_grading(UUID, UUID, JSONB, JSONB),
     public.open_credited_voice_job(UUID, UUID),
-    public.checkpoint_credited_voice(UUID, UUID, JSONB, BOOLEAN),
+    public.checkpoint_credited_voice(UUID, UUID, JSONB, BOOLEAN, JSONB, BOOLEAN),
     public.save_credited_voice_setup(UUID, UUID, UUID, JSONB),
     public.apply_payment(JSONB, TIMESTAMPTZ),
     public.sync_subscription(TEXT, UUID, TEXT, TEXT, TEXT, TIMESTAMPTZ, TIMESTAMPTZ),
@@ -3602,7 +3648,8 @@ BEGIN
             ts + CASE WHEN p_purpose='voice' THEN interval '31 minutes' ELSE interval '2 minutes' END);
     RETURN jsonb_build_object('status','ok','job',CASE WHEN p_purpose='voice' THEN
         jsonb_build_object('owner_id',job.owner_id,'mode',job.mode,'questions',job.questions,
-                           'transcript',job.transcript,'created_at',job.created_at) END);
+                           'transcript',job.transcript,'transcript_enc',job.transcript_enc,
+                           'created_at',job.created_at) END);
 END $$;
 
 CREATE FUNCTION public.finish_ai_provider(p_request uuid,p_credit uuid,p_outcome text,p_input int,
@@ -3671,5 +3718,72 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path = '' AS $$
 $$;
 REVOKE ALL ON FUNCTION private.current_account_active() FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION private.current_account_active() TO authenticated;
+
+COMMIT;
+
+-- 20261214010000_encrypted_backfill_guard.sql
+BEGIN;
+
+-- Revision tokens are valid only for the immediate page read / conditional write.
+-- Checkpoints retain IDs only. Never put prior field values in a URL or a filter.
+CREATE FUNCTION public.crypto_backfill_page(p_scope text, p_after uuid, p_limit integer)
+RETURNS TABLE(id uuid, owner_id uuid, revision text, fields jsonb)
+LANGUAGE plpgsql STABLE SECURITY INVOKER SET search_path = '' AS $$
+BEGIN
+    IF p_limit IS NULL OR p_limit NOT BETWEEN 1 AND 200 THEN
+        RAISE EXCEPTION 'Invalid page size';
+    END IF;
+    IF p_scope = 'attempts' THEN
+        RETURN QUERY
+        SELECT a.id, a.owner_id, a.xmin::text,
+               jsonb_build_object('transcript',a.transcript,'transcript_enc',a.transcript_enc,
+                                  'scratchpad',a.scratchpad,'scratchpad_enc',a.scratchpad_enc)
+        FROM public.attempts a
+        WHERE p_after IS NULL OR a.id > p_after
+        ORDER BY a.id LIMIT p_limit;
+    ELSIF p_scope = 'feedback' THEN
+        RETURN QUERY
+        SELECT f.attempt_id, a.owner_id, f.xmin::text,
+               jsonb_build_object('report',f.report,'report_enc',f.report_enc)
+        FROM public.feedback f JOIN public.attempts a ON a.id=f.attempt_id
+        WHERE p_after IS NULL OR f.attempt_id > p_after
+        ORDER BY f.attempt_id LIMIT p_limit;
+    ELSE
+        RAISE EXCEPTION 'Invalid backfill scope';
+    END IF;
+END $$;
+
+CREATE FUNCTION public.crypto_backfill_replace(
+    p_scope text, p_id uuid, p_owner uuid, p_revision text, p_patch jsonb
+) RETURNS boolean
+LANGUAGE plpgsql SECURITY INVOKER SET search_path = '' AS $$
+BEGIN
+    IF jsonb_typeof(p_patch) IS DISTINCT FROM 'object' OR p_patch = '{}'::jsonb
+       OR EXISTS (SELECT 1 FROM jsonb_each(p_patch) entry WHERE jsonb_typeof(entry.value) <> 'object') THEN
+        RAISE EXCEPTION 'Invalid encrypted replacement';
+    END IF;
+    IF p_scope = 'attempts' AND p_patch - 'transcript_enc' - 'scratchpad_enc' = '{}'::jsonb THEN
+        UPDATE public.attempts a SET
+            transcript = CASE WHEN p_patch ? 'transcript_enc' THEN '[]'::jsonb ELSE a.transcript END,
+            transcript_enc = COALESCE(p_patch->'transcript_enc',a.transcript_enc),
+            scratchpad = CASE WHEN p_patch ? 'scratchpad_enc' THEN '' ELSE a.scratchpad END,
+            scratchpad_enc = COALESCE(p_patch->'scratchpad_enc',a.scratchpad_enc)
+        WHERE a.id=p_id AND a.owner_id=p_owner AND a.xmin::text=p_revision;
+        RETURN FOUND;
+    ELSIF p_scope = 'feedback' AND p_patch - 'report_enc' = '{}'::jsonb THEN
+        PERFORM 1 FROM public.attempts a WHERE a.id=p_id AND a.owner_id=p_owner FOR SHARE;
+        IF NOT FOUND THEN RETURN FALSE; END IF;
+        UPDATE public.feedback f SET report='{}'::jsonb, report_enc=p_patch->'report_enc'
+        WHERE f.attempt_id=p_id AND f.xmin::text=p_revision;
+        RETURN FOUND;
+    ELSE
+        RAISE EXCEPTION 'Invalid backfill fields';
+    END IF;
+END $$;
+
+REVOKE ALL ON FUNCTION public.crypto_backfill_page(text,uuid,integer),
+    public.crypto_backfill_replace(text,uuid,uuid,text,jsonb) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.crypto_backfill_page(text,uuid,integer),
+    public.crypto_backfill_replace(text,uuid,uuid,text,jsonb) TO service_role;
 
 COMMIT;

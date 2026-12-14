@@ -2,7 +2,7 @@
 // driver (it may be installed in an isolated verification directory via NODE_PATH).
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { randomUUID } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import { mkdtemp, readFile, readdir, realpath, rm, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { createServer } from "node:net";
@@ -10,6 +10,9 @@ import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { authFixture } from "../tests/billing-test-db";
+import { EnvironmentKeyProvider, encryptString, decryptString } from "../lib/security/crypto/index";
+import { checkAiContention } from "./check-ai-contention.mjs";
+import { checkFeedbackPlan } from "./check-feedback-plan.mjs";
 
 const { Client } = createRequire(import.meta.url)("pg");
 const fixtureParent = await realpath(tmpdir());
@@ -75,6 +78,7 @@ try {
     `PostgreSQL ${(await writer.query("show server_version")).rows[0].server_version}, ${migrations.length} ordered migrations`,
   );
   const [admin, owner] = [randomUUID(), randomUUID()];
+  if (process.argv.includes("--plans")) await checkFeedbackPlan(observer);
   await writer.query(
     "insert into auth.users(id,email) values ($1,'admin@example.test'),($2,'customer@example.test')",
     [admin, owner],
@@ -94,7 +98,7 @@ try {
 
   // The second connection must actually be waiting on the first. Observe the
   // server lock graph before releasing the first transaction in each scenario.
-  async function overlap(first, second) {
+  async function overlap(first, second, rollback = false) {
     await writer.query("begin");
     try {
       await first();
@@ -112,7 +116,7 @@ try {
         assert.ok(Date.now() < deadline, "second session did not wait for the first session");
         await delay(10);
       }
-      await writer.query("commit");
+      await writer.query(rollback ? "rollback" : "commit");
       return await result;
     } finally {
       await writer.query("rollback");
@@ -228,6 +232,152 @@ try {
   );
   assert.equal(await balance(), 125);
   console.log("PASS overlapping captured payment grants once");
+  const claimEvent = (client, id) =>
+    client.query("select public.claim_billing_event($1,'payment.captured',$2) as result", [
+      id,
+      randomUUID(),
+    ]);
+  for (const rollback of [false, true]) {
+    const id = randomUUID();
+    const state = await read(
+      overlap(
+        async () => assert.equal(await read(claimEvent(writer, id)), "claimed"),
+        () => claimEvent(waiting, id),
+        rollback,
+      ),
+    );
+    assert.equal(state, rollback ? "claimed" : "busy");
+  }
+  const claimJob = (client) =>
+    client.query("select public.claim_billing_job('reconcile',$1,300) as result", [randomUUID()]);
+  assert.equal(
+    await read(
+      overlap(
+        async () => assert.equal(await read(claimJob(writer)), true),
+        () => claimJob(waiting),
+      ),
+    ),
+    false,
+  );
+  console.log(
+    "PASS overlapping event claims wait for commit and rollback, job claims exclude overlap",
+  );
+  await checkAiContention({ writer, waiting, observer, overlap });
+  // Match the conditional close in the internal worker callback. A denied
+  // startup must never release the reservation of a concurrent winner.
+  const caller = randomUUID();
+  await observer.query("insert into auth.users(id) values ($1)", [caller]);
+  for (const rollback of [false, true]) {
+    const attempt = randomUUID();
+    const worker = randomUUID();
+    await writer.query("insert into public.attempts(id,owner_id,mode) values ($1,$2,'practice')", [
+      attempt,
+      caller,
+    ]);
+    assert.equal(
+      await read(
+        writer.query(
+          "select public.reserve_ai_credit($1,$2,'voice',2,interval '35 minutes') as result",
+          [caller, attempt],
+        ),
+      ),
+      true,
+    );
+    const closed = await overlap(
+      async () => {
+        const status = await read(
+          writer.query(
+            "select public.admit_ai_provider($1,$2,$3,'voice','openai','fixture','v1',20,$4)->>'status' as result",
+            [
+              caller,
+              attempt,
+              worker,
+              { day: 1000, month: 1000, userDay: 1000, userMonth: 1000, rpm: 10, concurrency: 10 },
+            ],
+          ),
+        );
+        assert.equal(status, "ok");
+      },
+      () =>
+        waiting.query(
+          "update public.attempts set ended_at=now() where id=$1 and owner_id=$2 and worker_id is null and ended_at is null returning id",
+          [attempt, caller],
+        ),
+      rollback,
+    );
+    assert.equal(closed.rowCount, rollback ? 1 : 0);
+    if (closed.rowCount) {
+      assert.equal(
+        await read(waiting.query("select public.settle_ai_credit($1,false) as result", [attempt])),
+        true,
+      );
+    }
+    const { rows } = await observer.query(
+      "select a.worker_id,a.ended_at is not null as ended,c.state from public.attempts a join public.ai_credit_usage c using(id) where a.id=$1",
+      [attempt],
+    );
+    assert.deepEqual(rows, [
+      {
+        worker_id: rollback ? null : worker,
+        ended: rollback,
+        state: rollback ? "released" : "reserved",
+      },
+    ]);
+  }
+  console.log(
+    "PASS concurrent voice denial protects assigned holds and releases after assignment rollback",
+  );
+  // A concurrent user edit must win over a backfill based on an older xmin.
+  const keyProvider = new EnvironmentKeyProvider({
+    EXAMIFY_CRYPTO_PROVIDER: "env",
+    EXAMIFY_DATA_ACTIVE_KID: "fixture",
+    EXAMIFY_DATA_KEYRING_JSON: JSON.stringify({ fixture: randomBytes(32).toString("base64") }),
+  });
+  const draft = randomUUID();
+  const context = { entity: "attempt", field: "scratchpad", id: draft, ownerId: caller };
+  await writer.query(
+    "insert into public.attempts(id,owner_id,mode,scratchpad) values ($1,$2,'practice','before')",
+    [draft, caller],
+  );
+  const revision = () =>
+    read(
+      waiting.query(
+        "select revision as result from public.crypto_backfill_page('attempts',null,200) where id=$1",
+        [draft],
+      ),
+    );
+  const replace = (rev, value) =>
+    waiting.query("select public.crypto_backfill_replace('attempts',$1,$2,$3,$4) as result", [
+      draft,
+      caller,
+      rev,
+      { scratchpad_enc: encryptString(value, context, keyProvider) },
+    ]);
+  const stale = await revision();
+  assert.ok(stale);
+  assert.equal(
+    await read(
+      overlap(
+        () => writer.query("update public.attempts set scratchpad='after' where id=$1", [draft]),
+        () => replace(stale, "before"),
+      ),
+    ),
+    false,
+  );
+  const notes = async () =>
+    (
+      await observer.query("select scratchpad,scratchpad_enc from public.attempts where id=$1", [
+        draft,
+      ])
+    ).rows[0];
+  assert.deepEqual(await notes(), { scratchpad: "after", scratchpad_enc: null });
+  assert.equal(await read(replace(await revision(), "after")), true);
+  const saved = await notes();
+  assert.equal(saved.scratchpad, "");
+  assert.equal(decryptString(saved.scratchpad_enc, context, keyProvider), "after");
+  console.log(
+    "PASS stale encryption backfill waits for user edit, preserves it and encrypts the reread value",
+  );
 } finally {
   await Promise.allSettled(clients.map((client) => client.end()));
   if (started) run("pg_ctl", ["-D", cluster, "-m", "fast", "-w", "stop"]);

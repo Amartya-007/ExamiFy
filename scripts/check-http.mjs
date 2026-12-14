@@ -38,6 +38,12 @@ try {
     await delay(250);
   }
   assert.ok(ready);
+  const probeResponse = await fetch(origin + "/api/health/ready");
+  assert.equal(probeResponse.status, 401);
+  assert.match(probeResponse.headers.get("cache-control") ?? "", /no-store/);
+  const live = await fetch(origin + "/api/health");
+  assert.equal(live.status, 200);
+  assert.equal((await live.json()).status, "ready");
   for (const path of ["/api/profile", "/api/attempts", "/api/interviews"]) {
     assert.equal((await fetch(origin + path)).status, 401, path);
   }
@@ -58,7 +64,17 @@ try {
     ).status,
     401,
   );
-  assert.equal((await fetch(origin + "/auth/callback")).status, 400);
+  // Supabase invitations can carry credentials in a fragment, invisible to the server.
+  const callback = await fetch(origin + "/auth/callback", { redirect: "manual" });
+  assert.equal(callback.status, 307);
+  assert.equal(callback.headers.get("location"), origin + "/auth/accept-invite");
+  assert.match(callback.headers.get("cache-control") ?? "", /no-store/);
+  assert.equal((await fetch(origin + "/auth/accept-invite")).status, 200);
+  const preflight = await fetch(origin + "/api/profile", {
+    method: "OPTIONS",
+    headers: { Origin: "https://example.invalid", "Access-Control-Request-Method": "PATCH" },
+  });
+  assert.equal(preflight.headers.has("access-control-allow-origin"), false);
   assert.equal((await fetch(origin + "/auth/reset")).status, 200);
   for (const path of ["/sign-in", "/sign-up", "/forgot-password"]) {
     assert.equal((await fetch(origin + path)).status, 200, path);
@@ -70,6 +86,8 @@ try {
     "HTTP smoke passed: root, private reads, cross-origin write, agent credential, callback and reset page.",
   );
   if (process.argv.includes("--browser")) {
+    const { checkPublic } = await import("./check-public.mjs");
+    await checkPublic(origin);
     const fixture = spawn(process.execPath, ["scripts/check-voice.mjs", "--load-only"], {
       env: { ...process.env, APP_URL: origin },
       stdio: "inherit",

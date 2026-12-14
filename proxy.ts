@@ -1,8 +1,9 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { createServerClient } from "@supabase/ssr";
-import { authCookieOptions } from "./lib/db";
+import { authCookieOptions, timedFetch } from "./lib/db";
 import { contentSecurityPolicy } from "./lib/browser-security";
 import { required } from "./lib/env";
+import { previewSite, publicOrigin, publicPages } from "./lib/public-pages";
 export async function proxy(request: NextRequest) {
   const documentRoute =
     !request.nextUrl.pathname.startsWith("/api/") && request.nextUrl.pathname !== "/auth/callback";
@@ -21,6 +22,12 @@ export async function proxy(request: NextRequest) {
       headers.set("Content-Security-Policy", policy);
     }
     const result = NextResponse.next({ request: { headers } });
+    if (!publicPages.includes(request.nextUrl.pathname) || previewSite()) {
+      result.headers.set("X-Robots-Tag", "noindex, nofollow");
+    } else {
+      const url = new URL(request.nextUrl.pathname, publicOrigin());
+      result.headers.set("Link", `<${url.href}>; rel="canonical"`);
+    }
     if (policy) {
       result.headers.set(
         enforced ? "Content-Security-Policy" : "Content-Security-Policy-Report-Only",
@@ -37,6 +44,7 @@ export async function proxy(request: NextRequest) {
     required("NEXT_PUBLIC_SUPABASE_URL"),
     required("NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY"),
     {
+      global: { fetch: timedFetch },
       cookieOptions: authCookieOptions(),
       cookies: {
         getAll: () => request.cookies.getAll(),

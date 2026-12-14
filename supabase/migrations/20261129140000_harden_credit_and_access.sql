@@ -2,8 +2,9 @@ BEGIN;
 
 -- A new adjustment carries the actor independently of its human-readable note.
 ALTER TABLE private.ai_credit_grants ADD COLUMN IF NOT EXISTS admin_actor UUID;
-CREATE UNIQUE INDEX ai_credit_admin_request ON private.ai_credit_grants (external_reference)
-    WHERE source = 'admin' AND admin_actor IS NOT NULL;
+CREATE UNIQUE INDEX IF NOT EXISTS ai_credit_admin_request
+ON private.ai_credit_grants (external_reference)
+WHERE source = 'admin' AND admin_actor IS NOT NULL;
 
 CREATE FUNCTION public.adjust_admin_credits(
     p_owner UUID, p_admin UUID, p_request UUID, p_delta INTEGER, p_note TEXT
