@@ -9,6 +9,9 @@ export const authFixture = `
       not_after timestamptz, refreshed_at timestamp, created_at timestamptz default now());
     create function auth.uid() returns uuid language sql stable as
       $$select nullif(current_setting('request.jwt.claim.sub',true),'')::uuid$$;
+    create table auth.mfa_factors(user_id uuid references auth.users on delete cascade, status text);
+    create function auth.jwt() returns jsonb language sql stable as
+      $$select jsonb_build_object('aal',current_setting('request.jwt.claim.aal',true))$$;
     grant usage on schema auth to authenticated;
   `;
 

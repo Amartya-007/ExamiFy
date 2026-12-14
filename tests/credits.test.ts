@@ -3,20 +3,12 @@ import { randomUUID } from "node:crypto";
 import { readdir, readFile } from "node:fs/promises";
 import test from "node:test";
 import { PGlite } from "@electric-sql/pglite";
+import { authFixture } from "./billing-test-db";
 
 test("credit migration backfills and grants 20 credits once, with private history and refundable holds", async () => {
   const db = new PGlite();
   try {
-    await db.exec(`
-      create role anon; create role authenticated; create role service_role bypassrls;
-      create schema auth;
-      create table auth.users(id uuid primary key, email text, raw_user_meta_data jsonb, created_at timestamptz default now(), invited_at timestamptz, email_confirmed_at timestamptz);
-      create table auth.sessions(id uuid primary key, user_id uuid, user_agent text,
-        not_after timestamptz, refreshed_at timestamp, created_at timestamptz default now());
-      create function auth.uid() returns uuid language sql stable as
-        $$select nullif(current_setting('request.jwt.claim.sub',true),'')::uuid$$;
-      grant usage on schema auth to authenticated;
-    `);
+    await db.exec(authFixture);
     const path = "supabase/migrations/";
     const files = (await readdir(path)).filter((file) => file.endsWith(".sql")).sort();
     const existing = randomUUID();

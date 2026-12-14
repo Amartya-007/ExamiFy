@@ -11,9 +11,9 @@ test("RBAC migration, onboarding and delegation on PostgreSQL", async (t) => {
   await db.exec(authFixture);
   const folder = "supabase/migrations/";
   const files = (await readdir(folder)).filter((f) => f.endsWith(".sql")).sort();
-  const rbac = files.pop()!;
-  assert.match(rbac, /centralized_rbac/);
-  for (const f of files) await db.exec(await readFile(folder + f, "utf8"));
+  const rbac = "20261130130000_centralized_rbac.sql";
+  assert.ok(files.includes(rbac));
+  for (const f of files.filter((name) => name < rbac)) await db.exec(await readFile(folder + f, "utf8"));
   async function account(email: string, meta: Record<string, unknown> = {}) {
     const id = randomUUID();
     await db.query("insert into auth.users(id,email,raw_user_meta_data) values($1,$2,$3)", [

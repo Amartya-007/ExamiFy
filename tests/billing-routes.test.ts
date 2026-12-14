@@ -3,7 +3,6 @@ import { createHmac, randomUUID } from "node:crypto";
 import test from "node:test";
 import { migratedDb } from "./billing-test-db";
 import nextHeaders from "next/headers";
-import Razorpay from "razorpay";
 
 process.env.RAZORPAY_KEY_ID = "rzp_test_x";
 process.env.RAZORPAY_KEY_SECRET = "key_secret";
@@ -12,12 +11,20 @@ process.env.NEXT_PUBLIC_SUPABASE_URL = "http://db.test";
 process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY = "publishable";
 process.env.SUPABASE_SECRET_KEY = "service";
 process.env.APP_URL = "http://app.test";
+process.env.NEXT_PUBLIC_SITE_URL = "https://receipts.example.test";
+process.env.NEXT_PUBLIC_BILLING_SUPPORT_EMAIL = "help@example.test";
 
 type Call = { method: string; url: URL; body: unknown };
 type Reply = unknown | ((call: Call) => unknown);
 
 // Fakes Razorpay and PostgREST. Routes are "METHOD host/path" prefixes; unmatched calls fail the test.
 function fakeNetwork(routes: Record<string, Reply>) {
+  // Settlement fixtures exercise independent business idempotency after a successful claim.
+  routes = {
+    "POST db.test/rest/v1/rpc/claim_billing_event": "claimed",
+    "PATCH db.test/rest/v1/webhook_events": { id: "synthetic" },
+    ...routes,
+  };
   const calls: Call[] = [];
   globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
     const request = typeof input === "string" || input instanceof URL ? null : input;
@@ -240,7 +247,10 @@ test("Standard Checkout binds the price, order, signature and captured payment t
     razorpay_order_id: ourOrder.id,
     razorpay_signature: createHmac("sha256", "key_secret").update("order_1|pay_1").digest("hex"),
   };
+  let orderStatus = 200;
   const calls = fakeNetwork({
+    "POST api.razorpay.com/v1/orders": () =>
+      orderStatus === 200 ? ourOrder : new Response(null, {status: orderStatus}),
     "GET db.test/auth/v1/user": { id: owner, email: "buyer@example.test" },
     "GET db.test/rest/v1/account_access": {role:"user",status:"active",permissions:[]},
     "GET db.test/rest/v1/billing_accounts": {
@@ -270,30 +280,23 @@ test("Standard Checkout binds the price, order, signature and captured payment t
     name: "sb-db-auth-token",
     value: "base64-" + Buffer.from(JSON.stringify(session)).toString("base64url"),
   });
-  const transport = Object.getPrototypeOf(new Razorpay({ key_id: "fixture" }).api);
-  const create = t.mock.method(
-    transport,
-    "post",
-    async ({ url, data }: { url: string; data: typeof ourOrder & { receipt: string } }) => {
-      assert.equal(url, "/orders");
-      assert.equal(data.amount, 9900);
-      assert.equal(data.currency, "INR");
-      assert.deepEqual(data.notes, { ...ourOrder.notes, checkoutId: data.receipt });
-      assert.ok(data.receipt.length > 0 && data.receipt.length <= 40);
-      return ourOrder;
-    },
-  );
+  const orders = () => calls.filter(c=>c.method==="POST" && c.url.pathname==="/v1/orders");
   assert.equal((await checkout.POST(post({ ...pack, amount: 99 }))).status, 400);
-  assert.equal(create.mock.callCount(), 0);
+  assert.equal(orders().length, 0);
   const created = await checkout.POST(post(pack));
   assert.equal(created.status, 200);
   assert.equal((await created.json()).order_id, ourOrder.id);
+  const data = orders()[0].body as typeof ourOrder & { receipt: string };
+  assert.equal(data.amount, 9900);
+  assert.equal(data.currency, "INR");
+  assert.deepEqual(data.notes, { ...ourOrder.notes, checkoutId: data.receipt });
+  assert.ok(data.receipt.length > 0 && data.receipt.length <= 40);
   for (const statusCode of [401, 503]) {
-    create.mock.mockImplementationOnce(async () => {
-      throw { statusCode };
-    });
-    assert.equal((await checkout.POST(post(pack))).status, statusCode === 401 ? 401 : 500);
+    orderStatus = statusCode;
+    assert.equal((await checkout.POST(post(pack))).status, statusCode === 401 ? 500 : 503);
   }
+  assert.equal(orders().length,3);
+  assert.equal(rpcCalls(calls,"finish_pack_checkout").length,3);
   for (const invalid of [
     { ...charge, razorpay_signature: undefined },
     { ...charge, razorpay_order_id: undefined },
@@ -492,7 +495,7 @@ test("admin reconciliation rejects a regular account before starting the provide
     }),
   );
   assert.equal(response.status, 404);
-  assert.equal(rpcCalls(calls, "try_lock_job").length, 0);
+  assert.equal(rpcCalls(calls, "claim_billing_job").length, 0);
 });
 
 test("admin payment history forwards currency and inclusive calendar date filters", async (t) => {
@@ -570,6 +573,12 @@ test("webhook: valid events that are unused or not ours are acknowledged with 2x
   });
   assert.equal(res.status, 200);
   assert.equal(rpcCalls(calls, "apply_payment").length, 0);
+  const completed = calls.find((c) => c.method === "PATCH")?.body as {
+    processed_at: string;
+    error: null;
+  };
+  assert.ok(completed.processed_at);
+  assert.equal(completed.error, null);
   // A permanent provider rejection (e.g. a payment Razorpay no longer has) is not retried.
   fakeNetwork({ "GET api.razorpay.com/v1/orders/": new Response("{}", { status: 400 }) });
   assert.equal(
@@ -579,10 +588,67 @@ test("webhook: valid events that are unused or not ours are acknowledged with 2x
   );
 });
 
+for (const event of ["payment.captured", "subscription.charged"]) {
+  test(`webhook: ${event} mismatch stays unprocessed for review`, async () => {
+    const calls = fakeNetwork({
+      "GET api.razorpay.com/v1/orders/order_1": ourOrder,
+      "GET db.test/rest/v1/subscriptions": [],
+    });
+    const payload = event === "payment.captured"
+      ? { payment: { entity: { ...capturedPack, currency: "USD" } } }
+      : {
+          payment: { entity: { ...capturedPack, subscription_id: "sub_wrong" } },
+          subscription: { entity: { id: "sub_expected", status: "active", plan_id: "plan_1" } },
+        };
+    const res = await webhook({ event, payload }, { eventId: "evt_mismatch" });
+    assert.equal(res.status, 200);
+    const updates = calls.filter((c) => c.method === "PATCH");
+    assert.equal(updates.length, 1);
+    assert.deepEqual(updates[0].body, {
+      lease_token: null,
+      locked_until: "-infinity",
+      error: "provider_rejected",
+    });
+    assert.equal(rpcCalls(calls, "apply_payment").length, 0);
+    assert.equal(calls.some((call) => call.url.pathname.endsWith("/subscriptions")), false);
+    assert.equal(rpcCalls(calls, "sync_subscription").length, 0);
+  });
+}
+
+test("reconciliation marks mismatches unsuccessful and excludes unrelated payments", async () => {
+  const { runReconciliation } = await import("../lib/billing/reconcile-job");
+  const calls = fakeNetwork({
+    "POST db.test/rest/v1/rpc/claim_billing_job": true,
+    "POST db.test/rest/v1/billing_job_runs": { id: 9 },
+    "GET db.test/rest/v1/billing_job_runs": [],
+    "PATCH db.test/rest/v1/billing_job_runs": {},
+    "PATCH db.test/rest/v1/billing_jobs": {},
+    "DELETE db.test/rest/v1/webhook_events": [],
+    "GET api.razorpay.com/v1/payments": { items: [
+      { ...capturedPack, currency: "USD" },
+      { ...capturedPack, id: "pay_unrelated", order_id: "order_other" },
+    ] },
+    "GET api.razorpay.com/v1/orders/order_1": ourOrder,
+    "GET api.razorpay.com/v1/orders/order_other": { ...ourOrder, id: "order_other", notes: {} },
+    "GET db.test/rest/v1/payments": [],
+    "GET api.razorpay.com/v1/refunds": { items: [] },
+    "GET db.test/rest/v1/subscriptions": [],
+  });
+  const result = await runReconciliation(3);
+  assert.ok("errors" in result);
+  assert.equal(result.paymentsUnmatched, 1);
+  assert.equal(result.creditsGranted, 0);
+  assert.deepEqual(result.errors, ["payment mismatch: failed"]);
+  const saved = calls.find(
+    (call) => call.method === "PATCH" && call.url.pathname.endsWith("/billing_job_runs"),
+  )?.body as { ok: boolean };
+  assert.equal(saved.ok, false);
+});
+
 test("webhook: a provider outage answers 5xx so Razorpay retries, and the attempt is recorded", async () => {
   const calls = fakeNetwork({
-    "POST db.test/rest/v1/rpc/claim_webhook_event": true,
-    "PATCH db.test/rest/v1/webhook_events": [],
+    "POST db.test/rest/v1/rpc/claim_billing_event": "claimed",
+    "PATCH db.test/rest/v1/webhook_events": { id: "evt_1" },
     "GET api.razorpay.com/v1/orders/": new Response("{}", { status: 503 }),
   });
   const res = await webhook(
@@ -597,7 +663,7 @@ test("webhook: a provider outage answers 5xx so Razorpay retries, and the attemp
 });
 
 test("webhook: an event already processed is not applied again", async () => {
-  const calls = fakeNetwork({ "POST db.test/rest/v1/rpc/claim_webhook_event": false });
+  const calls = fakeNetwork({ "POST db.test/rest/v1/rpc/claim_billing_event": "duplicate" });
   const res = await webhook(
     { event: "payment.captured", payload: { payment: { entity: capturedPack } } },
     { eventId: "evt_1" },
@@ -653,7 +719,11 @@ test("webhook: only a captured payment for our order at the configured price is 
       payment_method: null,
       payment_status: "captured",
       payment_at: null,
-      business: { name: "Examify", website_url: "https://examify-omil.vercel.app" },
+      business: {
+        name: "Examify",
+        support_email: "help@example.test",
+        website_url: "https://receipts.example.test",
+      },
     },
   });
 });
@@ -821,6 +891,34 @@ test("a captured subscription payment without an invoice validates against its R
   });
   assert.equal(invalidResponse.status, 200);
   assert.equal(rpcCalls(invalidCalls, "apply_payment").length, 0);
+});
+
+test("webhook: refund conflicts stay open, missing payment records retry and unrelated refunds finish", async () => {
+  const refund = { id: "rfnd_1", payment_id: capturedPack.id, amount: 100, status: "processed" };
+  for (const [result, payment, reason] of [
+    ["refund_mismatch", capturedPack, "provider_rejected"],
+    ["unknown_payment", { ...capturedPack, currency: "USD" }, "provider_rejected"],
+    ["unknown_payment", capturedPack, "retryable"],
+    ["uncaptured_payment", { ...capturedPack, status: "authorized" }, "retryable"],
+    ["unknown_payment", { ...capturedPack, order_id: "order_other" }, null],
+  ] as const) {
+    const calls = fakeNetwork({
+      "POST db.test/rest/v1/rpc/apply_refund": result,
+      "GET api.razorpay.com/v1/payments/pay_1": payment,
+      "GET api.razorpay.com/v1/orders/order_1": ourOrder,
+      "GET api.razorpay.com/v1/orders/order_other": { ...ourOrder, id: "order_other", notes: {} },
+      "POST db.test/rest/v1/rpc/apply_payment": false,
+    });
+    const res = await webhook({ event: "refund.processed", payload: { refund: { entity: refund } } });
+    assert.equal(res.status, reason === "retryable" ? 503 : 200);
+    const patch = calls.find((call) => call.method === "PATCH")?.body as {
+      error: string | null;
+      processed_at?: string;
+    };
+    assert.equal(patch.error, reason);
+    assert.equal("processed_at" in patch, reason === null);
+    if (reason !== "retryable") assert.equal(rpcCalls(calls, "apply_payment").length, 0);
+  }
 });
 
 test("webhook: failed payments and failed refunds are recorded without credits", async () => {
@@ -1774,7 +1872,7 @@ test("the reconciliation job loads a frozen checkpoint and saves its next state"
   const { runReconciliation } = await import("../lib/billing/reconcile-job");
   const resume = { from: 1760000000, to: 1760260000, payments: 25, refunds: null };
   const calls = fakeNetwork({
-    "POST db.test/rest/v1/rpc/try_lock_job": true,
+    "POST db.test/rest/v1/rpc/claim_billing_job": true,
     "POST db.test/rest/v1/billing_job_runs": { id: 8 },
     "GET db.test/rest/v1/billing_job_runs": ({ url }: Call) => {
       assert.equal(url.searchParams.get("summary->>days"), "eq.3");
@@ -1791,6 +1889,9 @@ test("the reconciliation job loads a frozen checkpoint and saves its next state"
     "GET db.test/rest/v1/subscriptions": [],
   });
   const result = await runReconciliation(3);
+  const lease = (rpcCalls(calls, "claim_billing_job")[0].body as {p_token:string}).p_token;
+  const released = calls.find((call) => call.url.pathname.endsWith("/billing_jobs"));
+  assert.equal(released?.url.searchParams.get("lease_token"), "eq." + lease);
   assert.ok("partial" in result);
   assert.equal(result.partial, false);
   assert.equal(
@@ -1803,4 +1904,113 @@ test("the reconciliation job loads a frozen checkpoint and saves its next state"
   assert.equal(saved.ok, true);
   assert.equal(saved.summary.days, 3);
   assert.equal(saved.summary.resume, undefined);
+});
+
+test("webhook: a concurrent claim is retried and a terminal failure remains visible for replay", async () => {
+  const event = {event:"payment.captured",payload:{payment:{entity:capturedPack}}};
+  const calls = fakeNetwork({"POST db.test/rest/v1/rpc/claim_billing_event":"busy"});
+  assert.equal((await webhook(event,{eventId:"evt_busy"})).status,503);
+  assert.equal(calls.length,1);
+  const failed = fakeNetwork({
+    "POST db.test/rest/v1/rpc/claim_billing_event":"claimed",
+    "GET api.razorpay.com/v1/orders/":new Response("{}",{status:400}),
+    "PATCH db.test/rest/v1/webhook_events":{id:"evt_fail"},
+  });
+  assert.equal((await webhook(event,{eventId:"evt_fail"})).status,200);
+  const settled = failed.find(call=>call.method==="PATCH")!;
+  assert.equal((settled.body as {error:string}).error,"provider_rejected");
+  const token = (rpcCalls(failed,"claim_billing_event")[0].body as {p_token:string}).p_token;
+  assert.equal(settled.url.searchParams.get("lease_token"),"eq."+token);
+  assert.equal(failed.filter(call=>call.method==="PATCH").length,1);
+});
+
+test("webhook: signed events without an ID use a stable local fingerprint, no raw payload",async()=>{
+  const calls=fakeNetwork({"POST db.test/rest/v1/rpc/claim_billing_event":"duplicate"});
+  const event = {event:"payment.captured",payload:{payment:{entity:capturedPack}}};
+  for(let i=0;i<2;i++) assert.equal((await webhook(event)).status,200);
+  const ids=rpcCalls(calls,"claim_billing_event").map(call=>(call.body as {p_id:string}).p_id);
+  assert.equal(ids.length,2);
+  assert.match(ids[0],/^sha256:[a-f0-9]{64}$/);
+  assert.equal(ids[0],ids[1]);
+});
+
+test("reconciliation reports cleanup failure, limits deletion to successful events and redacts provider details",async()=>{
+  const {reconcile}=await import("../lib/billing/reconcile");
+  const calls=fakeNetwork({
+    "DELETE db.test/rest/v1/webhook_events": Response.json({message:"private@example.test"},{status:400}),
+    "GET api.razorpay.com/v1/payments":{items:[capturedPack]},
+    "GET db.test/rest/v1/payments":Response.json({message:"secret diagnostic"},{status:400}),
+    "GET api.razorpay.com/v1/refunds":{items:[]},
+    "GET db.test/rest/v1/subscriptions":[],
+  });
+  const result=await reconcile(3);
+  assert.equal(calls[0].url.searchParams.get("processed_at"),"not.is.null");
+  assert.equal(calls[0].url.searchParams.get("error"),"is.null");
+  assert.equal(result.errors.length,2);
+  assert.doesNotMatch(JSON.stringify(result),/private@|secret diagnostic/);
+});
+
+const historySession=()=>[{name:"sb-db-auth-token",value:"base64-"+Buffer.from(JSON.stringify({
+  access_token:"test-session",refresh_token:"test-refresh",expires_at:Math.floor(Date.now()/1000)+3600,user:{id:owner}
+})).toString("base64url")}];
+
+test("history cursors respect timestamp ties and reject untrusted PostgREST syntax",async t=>{
+  const {GET:payments}=await import("../app/api/billing/payments/route");
+  const {GET:sets}=await import("../app/api/interviews/route");
+  const {GET:attempts}=await import("../app/api/attempts/route");
+  const {GET:users}=await import("../app/api/admin/users/route");
+  const {GET:subs}=await import("../app/api/billing/subscriptions/route");
+  t.mock.method(nextHeaders,"cookies",async()=>({getAll:historySession,set(){}}));
+  const stamp="2026-11-28T14:55:10.123456+00:00";
+  const rows=["pay_c","pay_b","pay_a"].map(id=>({id,created_at:stamp,owner_id:owner}));
+  const calls=fakeNetwork({
+    "GET db.test/auth/v1/user": {id:owner},
+    "GET db.test/rest/v1/account_access": {role:"admin",status:"active",permissions:["admin.access","users.view","payments.view"]},
+    "GET db.test/rest/v1/payments":({url}:Call)=>url.searchParams.has("or")?rows.slice(2):rows,
+    "GET db.test/rest/v1/interviews":[],
+    "GET db.test/rest/v1/attempts":[],
+    "GET db.test/rest/v1/subscriptions":[],
+    "POST db.test/rest/v1/rpc/admin_users":[],
+  });
+  const request=(q:string)=>new Request("http://app.test/api/history?"+q);
+  for (const get of [payments,sets,attempts,subs,users]) {
+    assert.equal((await get(request("pageSize=101"))).status,400);
+    assert.equal((await get(request("pageSize=0"))).status,400);
+  }
+  for(const get of [payments,sets,attempts,subs]){
+    assert.equal((await get(request("cursor="+encodeURIComponent(stamp+"|pay_a,owner_id.eq.1")))).status,400);
+  }
+  const first = await (await payments(request("pageSize=2"))).json();
+  assert.deepEqual(first.items.map((r:PaymentRecord)=>r.id),["pay_c","pay_b"]);
+  assert.equal(first.nextCursor,stamp+"|pay_b");
+  const second = await (await payments(request("pageSize=2&cursor="+encodeURIComponent(first.nextCursor)))).json();
+  assert.deepEqual(second.items.map((r:PaymentRecord)=>r.id),["pay_a"]);
+  assert.equal(second.nextCursor,null);
+  const filter=calls.filter(c=>c.url.pathname.endsWith("/payments"))[1].url.searchParams;
+  assert.equal(filter.get("owner_id"),"eq."+owner);
+  assert.equal(filter.get("order"),"created_at.desc,id.desc");
+  assert.equal(filter.get("limit"),"3");
+  assert.equal(filter.get("or"),"(created_at.lt."+stamp+",and(created_at.eq."+stamp+",id.lt.pay_b))");
+  assert.ok(Array.isArray(await (await payments(request(""))).json()));
+  assert.deepEqual((await (await sets(request("pageSize=2"))).json()).nextCursor,null);
+});
+
+test("dashboard history checks session ownership and uses a constant number of batched reads",async t=>{
+  const {getInterviewsByUserId,getFeedbacksByUserId}=await import("../lib/actions/general.action");
+  t.mock.method(nextHeaders,"cookies",async()=>({getAll:historySession,set(){}}));
+  for(const count of [1,100]){
+    const calls=fakeNetwork({
+      "GET db.test/auth/v1/user":{id:owner},
+      "GET db.test/rest/v1/account_access":{role:"user",status:"active",permissions:[]},
+      "GET db.test/rest/v1/interviews":Array.from({length:count},(_,i)=>({id:String(i),owner_id:owner})),
+      "GET db.test/rest/v1/attempts":Array.from({length:count},(_,i)=>({id:String(i),feedback:{report:{}}})),
+    });
+    assert.equal((await getInterviewsByUserId(owner)).length,count);
+    assert.equal((await getFeedbacksByUserId(owner)).length,count);
+    assert.deepEqual(await getInterviewsByUserId(randomUUID()),[]);
+    assert.deepEqual(await getFeedbacksByUserId(randomUUID()),[]);
+    const records=calls.filter(c=>/\/(attempts|interviews)$/.test(c.url.pathname));
+    assert.equal(records.length,2);
+    for(const {url} of records)assert.equal(url.searchParams.get("owner_id"),"eq."+owner);
+  }
 });
