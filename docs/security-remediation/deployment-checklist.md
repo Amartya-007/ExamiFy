@@ -1,8 +1,10 @@
 # Deployment checklist
 
+Use the [current release procedure](../operations/DEPLOYMENT.md) for the full ordered prefix including billing leases, AI admission and MFA assurance. Older migration names below are checkpoints only.
+
 ## Before staging
 
-- [ ] Record Gemini rotation and ensure the tracked examples remain empty of private credentials.
+- [ ] Verify the owner-confirmed Gemini rotation in the target runtime, confirm prior-key revocation and review usage and ensure the tracked examples remain empty of private credentials.
 - [ ] Confirm repository secret scanning and required branch status checks.
 - [ ] Confirm rollback point and staged database upgrade path.
 - [ ] Confirm Razorpay mode, key ID, webhook secret, product plan IDs, scheduled reconciliation secret and matching amount/currency.
