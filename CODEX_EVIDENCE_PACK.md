@@ -1,6 +1,6 @@
 # ExamiFy Codex evidence pack
 
-Updated: 2026-11-26
+Updated: 2026-12-14 (post-publication audit)
 
 ## Project
 
@@ -87,3 +87,51 @@ The security remediation covers payment classification, subscription-aware accou
 - [Owner actions](docs/security-remediation/manual-actions.md) and [deployment checklist](docs/security-remediation/deployment-checklist.md).
 
 The review used the security-and-hardening, parallel-agents and ponytail skills, the installed Next.js guides, Betterleaks, npm, PGlite and a loopback PostgreSQL fixture. All production changes still require owner approval. This evidence records local implementation, testing and deployment preparation.
+
+## Post-publication engineering audit addendum — 2026-12-14
+
+**Audit base SHA:** `d0bd018069fd8be0c439ffc6f009dd0bfe90b77c` (main, published to GitHub)
+**Branch:** `post-pub-audit-20250725`
+
+This addendum supersedes point-in-time test counts and pending items from earlier sections.
+
+### Features committed since pre-release audit
+
+| Feature | Commit | Status |
+|---|---|---|
+| AI spend tracking and policy enforcement | `0a9f027` | Committed and published |
+| MFA enrollment and AAL2 enforcement | `e285188` | Committed and published |
+| Application-level AES-256-GCM field encryption | `d344eb9` | Committed and published |
+| Billing delivery leases and idempotency | `7628581` | Committed and published |
+| Health check and readiness endpoint | `38e1240` | Committed and published |
+| Data export and account management | `a46bfe9` | Committed and published |
+| Operations dashboard and admin tooling | `a330da6` | Committed and published |
+| Error boundary pages for all app layouts | `2fbc9be` | Committed and published |
+| Voice credit window fix (503→409 regression) | `6ad3626`+`5dc25ce` | Committed and published |
+| lucide-react upgrade 0.482.0 → 1.90.0 | Dependabot PR #8 merged | Committed and published |
+
+### Current verification results (branch post-pub-audit-20250725)
+
+| Check | Command | Exit Code | Result |
+|---|---|---|---|
+| Install dependencies (web) | `npm ci` | 0 | PASS |
+| Install dependencies (agent) | `npm --prefix agent ci` | 0 | PASS |
+| TypeScript (web) | `npm run typecheck` | 0 | PASS |
+| Lint | `npm run lint` | 0 | PASS |
+| Tests | `npm test` | 0 | PASS — **211 tests**, 0 failures, 0 skipped |
+| Agent build | `npm run agent:build` | 0 | PASS |
+| Production web build | `npm run build` | 0 | PASS — 29+ routes compiled |
+| Secrets audit | `npm run secrets:audit` | 0 | PASS — 23 inventory items, 0 errors |
+| Crypto restore check | `npm run crypto:restore-check` | 0 | PASS — isolated PGlite restore, historical key check, missing-key fail-closed, rotation v2 |
+| npm audit (web) | `npm audit` | 0 | PASS — 0 vulnerabilities |
+| npm audit (agent) | `npm --prefix agent audit` | 0 | PASS — 0 vulnerabilities |
+
+### CI fix applied in this audit
+
+Three test files (`tests/ai-evaluations.test.ts`, `tests/voice-admission.test.ts`, `tests/voice-callback.test.ts`) imported the gitignored `lib/ai-policy.local.json`, causing CI failures on a clean checkout. A committed fixture `tests/fixtures/ai-policy.fixture.json` with deterministic synthetic values now replaces that dependency. All 211 tests pass from a clean checkout without any local override file.
+
+### Remaining pending evidence (unchanged from pre-release audit)
+
+- Real OpenAI/LiveKit voice session: requires configured provider credentials and an authorized test room.
+- Two-user live report privacy check: requires two live Supabase Auth accounts.
+- Managed Codex Security scan: not available in this session.
