@@ -1,6 +1,23 @@
 export function contentSecurityPolicy(nonce: string, dev: boolean) {
   const livekit = URL.parse(process.env.LIVEKIT_URL ?? "");
   const connections = ["'self'", "https://api.razorpay.com"];
+  // The browser exchanges invite and recovery credentials directly with Supabase.
+  const auth = URL.parse(process.env.NEXT_PUBLIC_SUPABASE_URL ?? "");
+  if (
+    auth &&
+    !auth.username &&
+    !auth.password &&
+    auth.pathname === "/" &&
+    !auth.search &&
+    !auth.hash &&
+    !auth.host.includes("*") &&
+    (auth.protocol === "https:" ||
+      (dev &&
+        auth.protocol === "http:" &&
+        ["localhost", "127.0.0.1", "[::1]"].includes(auth.hostname)))
+  ) {
+    connections.push(auth.origin);
+  }
   if (livekit) {
     const { protocol, host, hostname } = livekit;
     if (protocol === "wss:" || protocol === "https:") {

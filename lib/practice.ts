@@ -1,8 +1,14 @@
+import { cryptoReadiness } from "./security/crypto";
 import { privilegedDb } from "./db";
 import { generateQuestions, scoreTranscript } from "./ai";
 import { releaseCredit, reserveCredit } from "./credits";
 import { HttpError } from "./http";
 import type { InterviewSpec, Turn } from "./interviews";
+import {
+  decryptAttemptTranscript,
+  decryptFeedbackReport,
+  encryptFeedbackReport,
+} from "./security/encrypted-fields";
 
 type Setup = { attemptId: string; workerId: string };
 
@@ -11,6 +17,7 @@ export async function saveInterview(
   spec: InterviewSpec,
   setup?: Setup,
   source: "form" | "voice" | "quick_start" | "retake" = "form",
+  signal?: AbortSignal,
 ) {
   const db = privilegedDb();
   const id = setup?.attemptId ?? crypto.randomUUID();
@@ -36,7 +43,7 @@ export async function saveInterview(
   const credit = crypto.randomUUID();
   await reserveCredit(owner, credit, "questions");
   try {
-    const questions = await generateQuestions(spec);
+    const questions = await generateQuestions(spec, { owner, credit, signal });
     const { role, level, type, techstack } = spec;
     const interview = {
       id,
@@ -70,13 +77,13 @@ export async function saveInterview(
 }
 
 // Grade a completed practice attempt and save its feedback.
-export async function grade(id: string) {
+export async function grade(id: string, signal?: AbortSignal) {
   const db = privilegedDb();
 
   // Retrieve attempt details.
   const { data: a, error } = await db
     .from("attempts")
-    .select("owner_id,ended_at,mode,transcript,questions")
+    .select("owner_id,ended_at,mode,transcript,transcript_enc,questions")
     .eq("id", id)
     .single();
 
@@ -89,20 +96,24 @@ export async function grade(id: string) {
     throw new HttpError(409, "This practice attempt has not finished.");
   }
 
-  const turns = a.transcript as Turn[];
+  const turns: Turn[] = decryptAttemptTranscript(id, a.owner_id, a.transcript_enc, a.transcript);
 
   // Skip grading if the candidate provided no responses.
   if (!turns.some((t) => t.role === "user" && t.content.trim())) {
     return { status: "empty" };
   }
 
+  const canGrade = cryptoReadiness().data.configured;
+
   // Acquire a grading lease to prevent concurrent grading.
   const token = crypto.randomUUID();
 
-  const { data: claimed, error: claimError } = await db.rpc("claim_grading", {
-    p_attempt: id,
-    p_token: token,
-  });
+  const { data: claimed, error: claimError } = canGrade
+    ? await db.rpc("claim_grading", {
+        p_attempt: id,
+        p_token: token,
+      })
+    : { data: false, error: null };
 
   if (claimError) {
     throw claimError;
@@ -112,7 +123,7 @@ export async function grade(id: string) {
   if (!claimed) {
     const { data: report, error } = await db
       .from("feedback")
-      .select("report")
+      .select("report,report_enc")
       .eq("attempt_id", id)
       .maybeSingle();
 
@@ -120,20 +131,35 @@ export async function grade(id: string) {
       throw error;
     }
 
-    return report ? { status: "ready", report: report.report } : { status: "processing" };
+    const decryptedReport = report
+      ? decryptFeedbackReport(id, a.owner_id, report.report_enc, report.report)
+      : null;
+
+    if (!decryptedReport && !canGrade)
+      throw new HttpError(503, "Grading is temporarily unavailable.");
+    return decryptedReport
+      ? { status: "ready", report: decryptedReport }
+      : { status: "processing" };
   }
 
   try {
     // Reserve usage and generate AI feedback.
     await reserveCredit(a.owner_id, token, "grading");
 
-    const report = await scoreTranscript(turns, a.questions);
+    const report = await scoreTranscript(turns, a.questions, {
+      owner: a.owner_id,
+      credit: token,
+      signal,
+    });
+
+    const reportEnc = report ? encryptFeedbackReport(id, a.owner_id, report) : null;
 
     // Save the feedback and release the grading lease.
     const { data: saved, error } = await db.rpc("finish_credited_grading", {
       p_attempt: id,
       p_token: token,
-      p_report: report,
+      p_report: report ? {} : null,
+      p_report_enc: reportEnc,
     });
 
     if (error) {

@@ -1,4 +1,5 @@
 import { privilegedDb } from "./db";
+import { decryptFeedbackReport } from "./security/encrypted-fields";
 
 type Report = {
   totalScore: number;
@@ -18,10 +19,11 @@ export function calculateDayStreak(practiceDays: Set<string>, now = new Date()) 
 }
 
 // Normalizes stored feedback into a displayable report.
-function reportFrom(feedback: unknown): Report | null {
+function reportFrom(attemptId: string, ownerId: string, feedback: unknown): Report | null {
   const item = Array.isArray(feedback) ? feedback[0] : feedback;
   if (!item || typeof item !== "object" || !("report" in item)) return null;
-  return (item as { report: Report }).report;
+  const record = item as { report: unknown; report_enc?: unknown };
+  return decryptFeedbackReport<Report>(attemptId, ownerId, record.report_enc, record.report);
 }
 
 // Builds dashboard presentation data for a profile owner.
@@ -44,7 +46,7 @@ export async function dashboard(owner: string, profile: DashboardProfile) {
         .limit(100),
       db
         .from("attempts")
-        .select("id,interview_id,created_at,ended_at,feedback(report)")
+        .select("id,interview_id,created_at,ended_at,feedback(report,report_enc)")
         .eq("owner_id", owner)
         .eq("mode", "practice")
         .order("created_at", { ascending: false })
@@ -54,7 +56,7 @@ export async function dashboard(owner: string, profile: DashboardProfile) {
   if (attemptsError) throw attemptsError;
 
   const completed = (attempts ?? []).flatMap((attempt) => {
-    const report = reportFrom(attempt.feedback);
+    const report = reportFrom(attempt.id, owner, attempt.feedback);
     return attempt.ended_at && report ? [{ ...attempt, report }] : [];
   });
   const scores = completed.map(({ report }) => report.totalScore);

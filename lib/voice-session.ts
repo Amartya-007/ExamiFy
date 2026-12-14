@@ -1,9 +1,12 @@
+import { cryptoReadiness } from "./security/crypto";
+import { HttpError } from "./http";
 import { AccessToken } from "livekit-server-sdk";
 import { RoomConfiguration, TrackSource } from "@livekit/protocol";
 import { privilegedDb } from "./db";
 import { required } from "./env";
 import { releaseCredit, reserveCredit } from "./credits";
 import { interviewCost } from "./billing/config";
+import { activeAiPolicy } from "./ai-policy";
 
 // Creates a server-side voice session for an interview.
 export async function createVoiceSession(
@@ -12,6 +15,12 @@ export async function createVoiceSession(
   interviewId: string | null,
   questions: string[],
 ) {
+  const policy = activeAiPolicy();
+  if (!cryptoReadiness().data.configured)
+    throw new HttpError(503, "Voice is temporarily unavailable.");
+  const size = Buffer.byteLength(JSON.stringify(questions));
+  if (size + 2048 > policy.maxInputBytes)
+    throw new Error("Voice context exceeds the configured limit.");
   const url = required("LIVEKIT_URL");
   const id = crypto.randomUUID();
   const room = `examify-${id}`;

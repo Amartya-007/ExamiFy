@@ -1,3 +1,6 @@
+import { recordRequest } from "./telemetry";
+import { operations } from "./operations";
+import { redirect } from "next/navigation";
 import { NextResponse } from "next/server";
 import { ZodError } from "zod";
 import { privilegedDb, sessionDb } from "./db";
@@ -66,7 +69,8 @@ export async function accountAuthorization(userId: string) {
   return data as { status: "active" | "suspended"; role: string; permissions: string[] };
 }
 
-export async function verifiedSession(options?: { readOnly?: boolean }) {
+// This lower-assurance session is exclusively for the MFA challenge and setup.
+export async function mfaSession(options?: { readOnly?: boolean }) {
   const db = await sessionDb(options);
 
   const {
@@ -74,7 +78,25 @@ export async function verifiedSession(options?: { readOnly?: boolean }) {
   } = await db.auth.getUser();
 
   if (!user) return null;
-  return { db, user, account: await accountAuthorization(user.id) };
+  const account=await accountAuthorization(user.id);
+  const mandatory=operations.REQUIRE_ADMIN_MFA && account.status==="active" &&
+    account.permissions.includes("admin.access");
+  const enrolled=user.factors?.some(f=>f.status==="verified") ?? false;
+  let challenge=mandatory;
+  if(enrolled) {
+    const {data,error}=await db.auth.getClaims();
+    challenge=!!error || data?.claims.sub!==user.id || data.claims.aal!=="aal2";
+  }
+  return { db, user, account, challenge, mandatory, enrolled };
+}
+
+export async function verifiedSession(options?: { readOnly?: boolean }) {
+  const session = await mfaSession(options);
+  if (session?.challenge) {
+    if (options?.readOnly) redirect("/auth/mfa");
+    throw new HttpError(403, "Verify your authenticator code to continue.", "MFA_REQUIRED");
+  }
+  return session;
 }
 
 export async function authenticated(access: AccountAccess = "normal") {
@@ -88,11 +110,26 @@ export async function authenticated(access: AccountAccess = "normal") {
 
 // Execute route handlers and standardize HTTP responses.
 export async function endpoint(req: Request, run: () => Promise<unknown>) {
+  const started=performance.now();
+  const requestId=crypto.randomUUID();
+  const response=await handleRequest(req,run);
+  recordRequest(new URL(req.url).pathname,response.status,started,requestId);
+  // Redirect responses from the Fetch API can have immutable headers.
+  const result=new Response(response.body,response);
+  result.headers.set("X-Request-Id",requestId);
+  result.headers.set("Cache-Control","private, no-store");
+  return result;
+}
+
+async function handleRequest(req:Request,run:()=>Promise<unknown>){
   try {
     const origin = req.headers.get("origin");
 
-    // Validate the request origin for non-GET requests.
-    if (req.method !== "GET" && origin && origin !== new URL(appUrl("/")).origin) {
+    // Non-browser callbacks do not send cookies. Cookie writes must have an exact Origin.
+    if (!["GET", "HEAD", "OPTIONS"].includes(req.method) &&
+        ((origin !== null && origin !== new URL(appUrl("/")).origin) ||
+         (origin === null && req.headers.has("cookie")) ||
+         req.headers.get("sec-fetch-site") === "cross-site")) {
       throw new HttpError(403, "Invalid request origin.");
     }
 
@@ -112,20 +149,6 @@ export async function endpoint(req: Request, run: () => Promise<unknown>) {
     const isValidationError = e instanceof ZodError || e instanceof SyntaxError;
 
     const status = isHttpError ? e.status : isValidationError ? 400 : 500;
-
-    // Log unexpected server errors without exposing sensitive details.
-    if (status === 500) {
-      const pathname = new URL(req.url).pathname.replace(
-        /^(\/api\/billing\/receipts\/)[^/]+$/,
-        "$1[id]",
-      );
-      console.error(
-        "Request failed",
-        req.method,
-        pathname,
-        e instanceof Error ? e.name : "database error",
-      );
-    }
 
     const firstIssue = e instanceof ZodError ? e.issues[0] : undefined;
 

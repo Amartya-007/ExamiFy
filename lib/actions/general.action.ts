@@ -6,6 +6,7 @@ import { HttpError, verifiedSession } from "@/lib/http";
 import { specSchema } from "@/lib/interviews";
 import { grade, saveInterview } from "@/lib/practice";
 import { recoverAttempt } from "@/lib/recover";
+import { decryptAttemptTranscript, decryptFeedbackReport } from "@/lib/security/encrypted-fields";
 
 async function viewer() {
   const session = await verifiedSession({ readOnly: true });
@@ -123,7 +124,7 @@ async function feedbacks(userId: string, interviewId?: string): Promise<Feedback
   const { db, user } = session;
   let query = db
     .from("attempts")
-    .select("id,interview_id,transcript,ended_at,feedback!inner(report)")
+    .select("id,interview_id,transcript,transcript_enc,ended_at,feedback!inner(report,report_enc)")
     .eq("owner_id", user.id)
     .eq("mode", "practice")
     .not("ended_at", "is", null);
@@ -134,12 +135,26 @@ async function feedbacks(userId: string, interviewId?: string): Promise<Feedback
   if (error) throw error;
   return data.map((attempt) => {
     const feedback = Array.isArray(attempt.feedback) ? attempt.feedback[0] : attempt.feedback;
+    const report = feedback
+      ? decryptFeedbackReport<Record<string, unknown>>(
+          attempt.id,
+          user.id,
+          feedback.report_enc,
+          feedback.report,
+        )
+      : null;
+    const transcript = decryptAttemptTranscript(
+      attempt.id,
+      user.id,
+      attempt.transcript_enc,
+      attempt.transcript,
+    );
     return {
-      ...feedback.report,
+      ...(report ?? {}),
       id: attempt.id,
       interviewId: attempt.interview_id,
       createdAt: attempt.ended_at,
-      transcript: attempt.transcript,
+      transcript,
     } as Feedback;
   });
 }
