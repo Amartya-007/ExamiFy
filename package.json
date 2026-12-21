@@ -96,7 +96,7 @@
     "eslint-config-next": "16.4.6",
     "playwright-core": "1.65.1",
     "prettier": "3.10.1",
-    "supabase": "^3.4.0",
+    "supabase": "^3.7.0",
     "tailwindcss": "4.3.5",
     "tsx": "4.23.15",
     "typescript": "npm:@typescript/typescript6@6.0.2"
